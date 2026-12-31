@@ -1,3146 +1,373 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Vesper 0.2.0 — The Windows &amp; WSL2 Terminal Forged in Blood</title>
-  <meta name="description" content="Ultra-fast, lightweight native Windows 11 &amp; WSL2 terminal workspace built in Blood 0.0.27. Direct3D 12 + ClearType, 77.7 MiB/s ANSI throughput, 2.76 MiB minimized RAM, 513 ms cold start, 0.00% idle CPU, and first-class AI coding harness support.">
-  <meta name="theme-color" content="#0c090b">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="Vesper 0.2.0 — Project Hemoglobin">
-  <meta property="og:description" content="Native Windows 11 &amp; WSL2 terminal workspace forged in Blood 0.0.27. 77.7 MiB/s ANSI, 2.76 MiB minimized RAM, 33.8 ms command palette, 11.4 MiB runtime, zero Electron.">
-  <meta property="og:url" content="https://nethangabrielb.github.io/Vesper/">
-  <meta property="og:image" content="https://nethangabrielb.github.io/Vesper/screenshots/terminal.png">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Vesper 0.2.0 — Native Windows &amp; WSL2 Terminal in Blood">
-  <meta name="twitter:description" content="Twelve native subsystems in 11.4 MiB. 77.7 MiB/s ANSI, 2.76 MiB minimized RAM, 513 ms cold start, first-class AI coding harness support.">
-  <meta name="twitter:image" content="https://nethangabrielb.github.io/Vesper/screenshots/terminal.png">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c090b'/%3E%3Crect x='1' y='1' width='30' height='30' rx='6' fill='none' stroke='%23f0525f' stroke-opacity='.35'/%3E%3Cpath d='M16 4 L18.4 13.6 L28 16 L18.4 18.4 L16 28 L13.6 18.4 L4 16 L13.6 13.6 Z' fill='%23f0525f'/%3E%3Ccircle cx='16' cy='16' r='2.3' fill='%230c090b'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
-  <style>
-    :root {
-      --bg: #0c090b;
-      --bg-recess: #130b0f;
-      --bg-panel: #190d12;
-      --bg-elev: #201118;
-      --bg-chrome: #12090d;
-      --ink: #f2e8e9;
-      --ink-soft: #d5c4c9;
-      --ink-muted: #98868d;
-      --ink-dim: #6f5f66;
-      --rule: rgba(242, 232, 233, 0.09);
-      --rule-strong: rgba(242, 232, 233, 0.16);
-      --rule-crimson: rgba(240, 82, 95, 0.28);
-      --crimson-deep: #dc143c;
-      --crimson-garnet: #cb4050;
-      --crimson: #f0525f;
-      --crimson-bright: #ff526c;
-      --crimson-rose: #ff8395;
-      --crimson-tint: rgba(240, 82, 95, 0.11);
-      --crimson-tint-strong: rgba(240, 82, 95, 0.19);
-      --selection: #521528;
-      --mint: #82cca3;
-      --mint-tint: rgba(130, 204, 163, 0.12);
-      --amber: #ebbb79;
-      --sky: #89aef5;
-      --orchid: #d694d7;
-      --teal: #76c5ca;
-      --shadow-win: 0 28px 90px -24px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(240, 82, 95, 0.16);
-      --serif: "Instrument Serif", Georgia, "Times New Roman", serif;
-      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
-      --measure: 1120px;
-      --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
-      --radius-sm: 4px;
-      --radius: 8px;
-      --radius-lg: 12px;
-    }
-
-    [data-theme="light"] {
-      --bg: #f8f2f0;
-      --bg-recess: #f0e7e4;
-      --bg-panel: #fbf7f5;
-      --bg-elev: #ffffff;
-      --bg-chrome: #ebe1de;
-      --ink: #191013;
-      --ink-soft: #3a2a30;
-      --ink-muted: #6c5760;
-      --ink-dim: #937d86;
-      --rule: rgba(25, 16, 19, 0.11);
-      --rule-strong: rgba(25, 16, 19, 0.2);
-      --rule-crimson: rgba(196, 28, 56, 0.32);
-      --crimson-deep: #b21432;
-      --crimson-garnet: #be2640;
-      --crimson: #c81e3a;
-      --crimson-bright: #d92646;
-      --crimson-rose: #a81c36;
-      --crimson-tint: rgba(200, 30, 58, 0.08);
-      --crimson-tint-strong: rgba(200, 30, 58, 0.14);
-      --selection: #f3cdd4;
-      --mint: #127852;
-      --mint-tint: rgba(18, 120, 82, 0.1);
-      --amber: #9e6514;
-      --sky: #245ec9;
-      --orchid: #8a3c93;
-      --teal: #17737a;
-      --shadow-win: 0 26px 70px -24px rgba(32, 12, 18, 0.24), 0 0 0 1px rgba(25, 16, 19, 0.12);
-    }
-
-    *, *::before, *::after {
-      box-sizing: border-box;
-    }
-
-    html {
-      scroll-behavior: smooth;
-      background: var(--bg);
-      color: var(--ink);
-      font-family: var(--sans);
-      font-size: 16px;
-      line-height: 1.55;
-      -webkit-font-smoothing: antialiased;
-      text-rendering: optimizeLegibility;
-    }
-
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--ink);
-      overflow-x: hidden;
-      transition: background-color 220ms var(--ease-settle), color 220ms var(--ease-settle);
-    }
-
-    ::selection {
-      background: var(--selection);
-      color: var(--ink);
-    }
-
-    a {
-      color: inherit;
-      text-decoration: none;
-    }
-
-    button {
-      font: inherit;
-      color: inherit;
-      background: none;
-      border: none;
-      cursor: pointer;
-    }
-
-    code, pre, kbd, .mono {
-      font-family: var(--mono);
-    }
-
-    .tabular {
-      font-variant-numeric: tabular-nums;
-    }
-
-    /* Observatory vertical frame */
-    .shell {
-      max-width: var(--measure);
-      width: 100%;
-      margin: 0 auto;
-      border-left: 1px solid var(--rule);
-      border-right: 1px solid var(--rule);
-      position: relative;
-      min-width: 0;
-    }
-
-    .band {
-      position: relative;
-      border-bottom: 1px solid var(--rule);
-      padding: clamp(56px, 7.5vw, 96px) clamp(20px, 4vw, 48px);
-      min-width: 0;
-    }
-
-    .band--hero {
-      background: radial-gradient(ellipse 78% 42% at 50% 0%, rgba(220, 20, 60, 0.09), transparent 70%);
-    }
-
-    [data-theme="light"] .band--hero {
-      background: radial-gradient(ellipse 78% 42% at 50% 0%, rgba(200, 30, 58, 0.055), transparent 70%);
-    }
-
-    .band--recess {
-      background: var(--bg-recess);
-    }
-
-    .band--tight {
-      padding-top: 28px;
-      padding-bottom: 28px;
-    }
-
-    /* Four-point Vesper star junction marks on the meridian rails */
-    .band::before,
-    .band::after {
-      content: "✦";
-      position: absolute;
-      bottom: -8px;
-      font-size: 11px;
-      line-height: 1;
-      color: var(--crimson);
-      opacity: 0.65;
-      pointer-events: none;
-      user-select: none;
-      background: var(--bg);
-      padding: 1px 0;
-    }
-
-    .band--recess::before,
-    .band--recess::after {
-      background: var(--bg-recess);
-    }
-
-    .band::before { left: -6px; }
-    .band::after { right: -6px; }
-
-    /* Sticky Top Navigation */
-    .topbar-wrap {
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      background: color-mix(in srgb, var(--bg) 88%, transparent);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--rule);
-    }
-
-    .topbar {
-      max-width: var(--measure);
-      margin: 0 auto;
-      height: 58px;
-      padding: 0 clamp(16px, 3vw, 32px);
-      border-left: 1px solid var(--rule);
-      border-right: 1px solid var(--rule);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 600;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-    }
-
-    .brand-mark {
-      width: 24px;
-      height: 24px;
-      display: grid;
-      place-items: center;
-      border-radius: 6px;
-      background: var(--bg-panel);
-      border: 1px solid var(--rule-crimson);
-      transition: transform 280ms var(--ease-settle), border-color 200ms ease;
-    }
-
-    .brand:hover .brand-mark {
-      transform: rotate(45deg);
-      border-color: var(--crimson);
-    }
-
-    .brand-ver {
-      font-size: 11px;
-      letter-spacing: 0.04em;
-      color: var(--ink-muted);
-      font-weight: 400;
-      padding-left: 6px;
-      border-left: 1px solid var(--rule);
-    }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 24px;
-      font-size: 13.5px;
-      color: var(--ink-muted);
-    }
-
-    .nav-links a {
-      transition: color 160ms ease;
-    }
-
-    .nav-links a:hover {
-      color: var(--ink);
-    }
-
-    .nav-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .icon-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      height: 32px;
-      padding: 0 10px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--rule);
-      background: var(--bg-panel);
-      font-size: 12px;
-      color: var(--ink-soft);
-      transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
-    }
-
-    .icon-btn:hover {
-      border-color: var(--rule-strong);
-      color: var(--ink);
-      background: var(--bg-elev);
-    }
-
-    .kbd {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      padding: 1px 5px;
-      border-radius: 3px;
-      border: 1px solid var(--rule-strong);
-      background: var(--bg);
-      color: var(--ink-muted);
-      line-height: 1.4;
-    }
-
-    .btn-primary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      height: 38px;
-      padding: 0 18px;
-      border-radius: var(--radius-sm);
-      background: var(--crimson);
-      color: #ffffff;
-      font-size: 13.5px;
-      font-weight: 500;
-      letter-spacing: -0.005em;
-      border: 1px solid transparent;
-      transition: background-color 180ms ease, transform 180ms var(--ease-settle), box-shadow 180ms ease;
-    }
-
-    .btn-primary:hover {
-      background: var(--crimson-bright);
-      transform: translateY(-1px);
-      box-shadow: 0 8px 24px -8px rgba(240, 82, 95, 0.55);
-    }
-
-    .btn-primary--sm {
-      height: 32px;
-      padding: 0 12px;
-      font-size: 12.5px;
-    }
-
-    .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      height: 38px;
-      padding: 0 16px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-panel);
-      color: var(--ink);
-      font-size: 13.5px;
-      font-weight: 500;
-      border: 1px solid var(--rule-strong);
-      transition: border-color 180ms ease, background-color 180ms ease;
-    }
-
-    .btn-secondary:hover {
-      border-color: var(--crimson);
-      background: var(--bg-elev);
-    }
-
-    /* Telemetry Pulse Ribbon */
-    .pulse-strip {
-      border-bottom: 1px solid var(--rule);
-      background: var(--bg-recess);
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      align-items: center;
-      gap: 16px;
-      padding: 8px clamp(16px, 3vw, 32px);
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-    }
-
-    .pulse-meta {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      white-space: nowrap;
-    }
-
-    .pulse-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--crimson);
-      box-shadow: 0 0 0 3px var(--crimson-tint-strong);
-      transition: background-color 200ms ease, box-shadow 200ms ease;
-    }
-
-    .pulse-dot.is-idle {
-      background: var(--mint);
-      box-shadow: 0 0 0 3px var(--mint-tint);
-    }
-
-    .pulse-canvas-wrap {
-      height: 24px;
-      position: relative;
-      overflow: hidden;
-      min-width: 80px;
-    }
-
-    #ekgCanvas {
-      width: 100%;
-      height: 24px;
-      display: block;
-    }
-
-    .pulse-controls {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-    }
-
-    .seg-btn {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      padding: 3px 8px;
-      border-radius: 3px;
-      border: 1px solid transparent;
-      color: var(--ink-muted);
-      transition: all 150ms ease;
-    }
-
-    .seg-btn:hover {
-      color: var(--ink);
-    }
-
-    .seg-btn.is-active {
-      background: var(--crimson-tint);
-      border-color: var(--rule-crimson);
-      color: var(--crimson-rose);
-    }
-
-    [data-theme="light"] .seg-btn.is-active {
-      color: var(--crimson);
-    }
-
-    /* Typography */
-    .eyebrow {
-      display: inline-flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      font-family: var(--mono);
-      font-size: 11.5px;
-      letter-spacing: 0.04em;
-      color: var(--ink-muted);
-      margin-bottom: 22px;
-    }
-
-    .blood-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 3px 9px 3px 7px;
-      border-radius: 999px;
-      background: var(--crimson-tint);
-      border: 1px solid var(--rule-crimson);
-      color: var(--crimson-rose);
-      font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 500;
-      transition: border-color 160ms ease, background-color 160ms ease;
-    }
-
-    [data-theme="light"] .blood-pill {
-      color: var(--crimson);
-    }
-
-    .blood-pill:hover {
-      border-color: var(--crimson);
-      background: var(--crimson-tint-strong);
-    }
-
-    h1.hero-title {
-      font-family: var(--serif);
-      font-weight: 400;
-      font-size: clamp(46px, 7.6vw, 88px);
-      line-height: 0.98;
-      letter-spacing: -0.02em;
-      margin: 0 0 22px;
-      max-width: 14ch;
-    }
-
-    h1.hero-title em,
-    h2.sec-title em {
-      font-style: italic;
-      color: var(--crimson);
-    }
-
-    h2.sec-title {
-      font-family: var(--serif);
-      font-weight: 400;
-      font-size: clamp(34px, 4.8vw, 56px);
-      line-height: 1.04;
-      letter-spacing: -0.015em;
-      margin: 0 0 14px;
-    }
-
-    .sec-kicker {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--crimson-rose);
-      margin-bottom: 10px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    [data-theme="light"] .sec-kicker {
-      color: var(--crimson);
-    }
-
-    .sec-lead {
-      color: var(--ink-soft);
-      font-size: 15.5px;
-      max-width: 62ch;
-      margin: 0;
-    }
-
-    /* Hero Layout */
-    .hero-head {
-      display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
-      gap: 32px;
-      align-items: end;
-      margin-bottom: 36px;
-    }
-
-    .hero-copy {
-      font-size: 16px;
-      line-height: 1.62;
-      color: var(--ink-soft);
-      margin: 0 0 24px;
-      max-width: 54ch;
-    }
-
-    .hero-cta {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .hero-note {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      margin-top: 12px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-    }
-
-    .hero-note span::before {
-      content: "· ";
-      color: var(--crimson);
-    }
-
-    .hero-note span:first-child::before {
-      content: "";
-    }
-
-    /* Vital Signs Ribbon */
-    .vitals {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      border: 1px solid var(--rule);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      margin-bottom: 34px;
-      overflow: hidden;
-    }
-
-    .vital {
-      padding: 16px 18px;
-      border-right: 1px solid var(--rule);
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .vital:last-child {
-      border-right: none;
-    }
-
-    .vital-num {
-      font-family: var(--mono);
-      font-size: clamp(20px, 2.3vw, 27px);
-      font-weight: 600;
-      letter-spacing: -0.03em;
-      color: var(--ink);
-      display: flex;
-      align-items: baseline;
-      gap: 6px;
-    }
-
-    .vital-badge {
-      font-size: 10px;
-      font-weight: 500;
-      letter-spacing: 0.04em;
-      padding: 2px 6px;
-      border-radius: 3px;
-      background: var(--mint-tint);
-      color: var(--mint);
-    }
-
-    .vital-label {
-      font-size: 12.5px;
-      color: var(--ink-soft);
-      font-weight: 500;
-    }
-
-    .vital-sub {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-    }
-
-    .hero-head > *,
-    .bench-grid > *,
-    .cortex-layout > *,
-    .install-layout > *,
-    .ledger-grid > *,
-    .organs-grid > *,
-    .arch-planes > * {
-      min-width: 0;
-    }
-
-    /* Native Vesper Studio Frame */
-    .studio-window {
-      border-radius: var(--radius-lg);
-      overflow: hidden;
-      background: #0c090b;
-      box-shadow: var(--shadow-win);
-      border: 1px solid var(--rule-crimson);
-    }
-
-    .studio-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 8px 12px;
-      background: #140b0f;
-      border-bottom: 1px solid rgba(242, 232, 233, 0.08);
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: #a8969d;
-      overflow-x: auto;
-    }
-
-    .studio-caption {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .studio-caption-tag {
-      color: #ff8395;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-
-    .studio-caption-text {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .studio-arrows {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-
-    .studio-arrow {
-      width: 24px;
-      height: 24px;
-      border-radius: 4px;
-      border: 1px solid rgba(242, 232, 233, 0.12);
-      color: #d5c4c9;
-      display: grid;
-      place-items: center;
-      font-family: var(--mono);
-      font-size: 12px;
-      transition: border-color 150ms ease, background-color 150ms ease;
-    }
-
-    .studio-arrow:hover {
-      border-color: #f0525f;
-      background: rgba(240, 82, 95, 0.14);
-      color: #ffffff;
-    }
-
-    .studio-stage {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 1776 / 1152;
-      background: #0c090b;
-      overflow: hidden;
-    }
-
-    .studio-slide {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      opacity: 0;
-      transform: scale(1.006);
-      transition: opacity 280ms var(--ease-settle), transform 340ms var(--ease-settle);
-      pointer-events: none;
-    }
-
-    .studio-slide.is-active {
-      opacity: 1;
-      transform: scale(1);
-      pointer-events: auto;
-    }
-
-    .studio-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px 14px;
-      background: #140b0f;
-      border-top: 1px solid rgba(242, 232, 233, 0.08);
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: #a8969d;
-    }
-
-    .studio-tabs {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-    }
-
-    .studio-logo-pill {
-      padding: 4px 9px;
-      border-radius: 4px;
-      background: rgba(240, 82, 95, 0.18);
-      color: #ff8395;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      margin-right: 6px;
-      white-space: nowrap;
-    }
-
-    .studio-tab {
-      padding: 4px 10px;
-      border-radius: 4px;
-      color: #a8969d;
-      white-space: nowrap;
-      transition: background-color 150ms ease, color 150ms ease;
-    }
-
-    .studio-tab:hover {
-      color: #f2e8e9;
-      background: rgba(242, 232, 233, 0.06);
-    }
-
-    .studio-tab.is-active {
-      background: #521528;
-      color: #ff8395;
-      font-weight: 500;
-    }
-
-    .studio-status {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      color: #8f7c83;
-      white-space: nowrap;
-    }
-
-    .studio-status strong {
-      color: #d5c4c9;
-      font-weight: 500;
-    }
-
-    /* Section Header Pattern */
-    .sec-head {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 24px;
-      margin-bottom: 34px;
-      flex-wrap: wrap;
-    }
-
-    .machine-chip {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-      padding: 6px 10px;
-      border: 1px solid var(--rule);
-      border-radius: var(--radius-sm);
-      background: var(--bg-panel);
-      line-height: 1.45;
-    }
-
-    /* Benchmark Arena */
-    .bench-tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 24px;
-    }
-
-    .bench-tab {
-      font-family: var(--mono);
-      font-size: 12px;
-      padding: 7px 12px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--rule);
-      background: var(--bg-panel);
-      color: var(--ink-muted);
-      transition: all 160ms ease;
-    }
-
-    .bench-tab:hover {
-      border-color: var(--rule-strong);
-      color: var(--ink);
-    }
-
-    .bench-tab.is-active {
-      background: var(--crimson-tint);
-      border-color: var(--crimson);
-      color: var(--ink);
-    }
-
-    .bench-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr);
-      gap: 24px;
-      align-items: stretch;
-    }
-
-    .bench-card {
-      border: 1px solid var(--rule);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 20px;
-    }
-
-    .bench-card-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-      border-bottom: 1px solid var(--rule);
-      padding-bottom: 14px;
-    }
-
-    .bench-card-title {
-      font-size: 16px;
-      font-weight: 600;
-      margin: 0 0 4px;
-    }
-
-    .bench-card-sub {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      margin: 0;
-    }
-
-    .bench-direction {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      padding: 3px 8px;
-      border-radius: 3px;
-      border: 1px solid var(--rule);
-      color: var(--ink-muted);
-      white-space: nowrap;
-    }
-
-    .race-list {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .race-row {
-      display: grid;
-      grid-template-columns: 168px 1fr 122px;
-      align-items: center;
-      gap: 14px;
-    }
-
-    .race-name {
-      font-size: 13px;
-      color: var(--ink-soft);
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      white-space: nowrap;
-    }
-
-    .race-row.is-vesper .race-name {
-      color: var(--ink);
-      font-weight: 600;
-    }
-
-    .race-tag {
-      font-family: var(--mono);
-      font-size: 9.5px;
-      padding: 1px 5px;
-      border-radius: 3px;
-      background: var(--crimson);
-      color: #ffffff;
-      letter-spacing: 0.04em;
-    }
-
-    .race-track {
-      height: 12px;
-      border-radius: 3px;
-      background: var(--bg-recess);
-      border: 1px solid var(--rule);
-      overflow: hidden;
-      position: relative;
-    }
-
-    .race-fill {
-      height: 100%;
-      width: 0;
-      border-radius: 2px;
-      background: var(--ink-dim);
-      opacity: 0.55;
-      transition: width 520ms var(--ease-settle);
-    }
-
-    .race-row.is-vesper .race-fill {
-      background: linear-gradient(90deg, var(--crimson-deep), var(--crimson-bright));
-      opacity: 1;
-    }
-
-    .race-row.is-v010 .race-fill {
-      background: var(--crimson-garnet);
-      opacity: 0.42;
-    }
-
-    .race-val {
-      font-family: var(--mono);
-      font-size: 12.5px;
-      text-align: right;
-      color: var(--ink-muted);
-      white-space: nowrap;
-    }
-
-    .race-row.is-vesper .race-val {
-      color: var(--mint);
-      font-weight: 600;
-    }
-
-    .bench-verdict {
-      border-top: 1px solid var(--rule);
-      padding-top: 14px;
-      font-size: 13px;
-      color: var(--ink-soft);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    .bench-verdict strong {
-      color: var(--ink);
-    }
-
-    /* Hemoglobin Delta Side Panel */
-    .delta-panel {
-      border: 1px solid var(--rule-crimson);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      padding: 22px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 16px;
-    }
-
-    .delta-title {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--crimson-rose);
-      margin: 0 0 4px;
-    }
-
-    [data-theme="light"] .delta-title {
-      color: var(--crimson);
-    }
-
-    .delta-sub {
-      font-size: 13px;
-      color: var(--ink-muted);
-      margin: 0;
-    }
-
-    .delta-rows {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .delta-row {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 8px;
-      padding: 10px 0;
-      border-bottom: 1px solid var(--rule);
-      align-items: baseline;
-    }
-
-    .delta-row:last-child {
-      border-bottom: none;
-    }
-
-    .delta-metric {
-      font-size: 12.5px;
-      color: var(--ink-soft);
-    }
-
-    .delta-shift {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-      display: block;
-      margin-top: 2px;
-    }
-
-    .delta-gain {
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--mint);
-      white-space: nowrap;
-    }
-
-    /* Expandable Full Bench Details */
-    details.bench-more {
-      margin-top: 20px;
-      border: 1px solid var(--rule);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-    }
-
-    details.bench-more summary {
-      padding: 14px 18px;
-      font-family: var(--mono);
-      font-size: 12px;
-      color: var(--ink-soft);
-      cursor: pointer;
-      list-style: none;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    details.bench-more summary::-webkit-details-marker {
-      display: none;
-    }
-
-    details.bench-more summary::after {
-      content: "+ Expand table";
-      color: var(--crimson-rose);
-    }
-
-    [data-theme="light"] details.bench-more summary::after {
-      color: var(--crimson);
-    }
-
-    details.bench-more[open] summary::after {
-      content: "− Collapse";
-    }
-
-    .table-scroll {
-      overflow-x: auto;
-      border-top: 1px solid var(--rule);
-    }
-
-    table.spec-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 12.5px;
-    }
-
-    table.spec-table th,
-    table.spec-table td {
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--rule);
-      text-align: left;
-      white-space: nowrap;
-    }
-
-    table.spec-table th {
-      font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--ink-muted);
-      background: var(--bg-recess);
-    }
-
-    table.spec-table tr:last-child td {
-      border-bottom: none;
-    }
-
-    table.spec-table td.num,
-    table.spec-table th.num {
-      text-align: right;
-      font-family: var(--mono);
-    }
-
-    table.spec-table td.win {
-      color: var(--mint);
-      font-weight: 600;
-    }
-
-    /* Interactive Circulatory Architecture Diagram */
-    .arch-box {
-      border: 1px solid var(--rule);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      padding: 24px;
-      margin-bottom: 36px;
-    }
-
-    .arch-planes {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
-      gap: 14px;
-      align-items: stretch;
-    }
-
-    .plane {
-      border: 1px solid var(--rule);
-      border-radius: var(--radius-sm);
-      background: var(--bg-recess);
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      transition: border-color 180ms ease;
-    }
-
-    .plane.is-focus {
-      border-color: var(--crimson);
-      background: color-mix(in srgb, var(--crimson-tint) 65%, var(--bg-recess));
-    }
-
-    .plane-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-family: var(--mono);
-      font-size: 10.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--crimson-rose);
-    }
-
-    [data-theme="light"] .plane-head {
-      color: var(--crimson);
-    }
-
-    .plane-title {
-      font-size: 14.5px;
-      font-weight: 600;
-      margin: 0;
-    }
-
-    .plane-nodes {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
-    .node-chip {
-      font-family: var(--mono);
-      font-size: 11px;
-      padding: 4px 8px;
-      border-radius: 3px;
-      border: 1px solid var(--rule);
-      background: var(--bg-panel);
-      color: var(--ink-soft);
-      transition: all 150ms ease;
-    }
-
-    .node-chip:hover,
-    .node-chip.is-active {
-      border-color: var(--crimson);
-      background: var(--crimson-tint);
-      color: var(--ink);
-    }
-
-    .plane-bridge {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      font-family: var(--mono);
-      font-size: 10px;
-      color: var(--crimson-rose);
-      padding: 0 2px;
-    }
-
-    .arch-inspector {
-      margin-top: 16px;
-      padding-top: 14px;
-      border-top: 1px solid var(--rule);
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
-      font-size: 13.5px;
-      color: var(--ink-soft);
-    }
-
-    .arch-inspector code {
-      font-size: 12px;
-      color: var(--crimson-rose);
-      background: var(--crimson-tint);
-      padding: 2px 7px;
-      border-radius: 3px;
-    }
-
-    [data-theme="light"] .arch-inspector code {
-      color: var(--crimson);
-    }
-
-    /* 12-Organ Numbered Editorial Index */
-    .organs-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 36px;
-    }
-
-    .organ-item {
-      display: grid;
-      grid-template-columns: 36px minmax(0, 1fr);
-      gap: 14px;
-      padding: 18px 0;
-      border-top: 1px solid var(--rule);
-      transition: border-color 160ms ease;
-    }
-
-    .organ-item:hover {
-      border-top-color: var(--crimson);
-    }
-
-    .organ-num {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--crimson-rose);
-      padding-top: 3px;
-    }
-
-    [data-theme="light"] .organ-num {
-      color: var(--crimson);
-    }
-
-    .organ-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 5px;
-    }
-
-    .organ-name {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--ink);
-    }
-
-    .organ-role {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-    }
-
-    .organ-desc {
-      margin: 0;
-      font-size: 13.5px;
-      line-height: 1.56;
-      color: var(--ink-soft);
-    }
-
-    /* Cortex Agentic Harness Band */
-    .cortex-layout {
-      display: grid;
-      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-      gap: 32px;
-      align-items: start;
-    }
-
-    .harness-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 16px;
-    }
-
-    .harness-btn {
-      padding: 12px 10px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--rule);
-      background: var(--bg-panel);
-      text-align: left;
-      transition: all 160ms ease;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .harness-btn:hover {
-      border-color: var(--rule-strong);
-      background: var(--bg-elev);
-    }
-
-    .harness-btn.is-active {
-      border-color: var(--crimson);
-      background: var(--crimson-tint);
-    }
-
-    .harness-cmd {
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--ink);
-    }
-
-    .harness-kind {
-      font-family: var(--mono);
-      font-size: 10px;
-      color: var(--ink-muted);
-    }
-
-    .harness-detail {
-      border: 1px solid var(--rule-crimson);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      padding: 18px 20px;
-    }
-
-    .harness-detail-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 8px;
-      font-family: var(--mono);
-      font-size: 12px;
-    }
-
-    .harness-detail-name {
-      font-weight: 600;
-      color: var(--crimson-rose);
-    }
-
-    [data-theme="light"] .harness-detail-name {
-      color: var(--crimson);
-    }
-
-    .harness-detail-badge {
-      font-size: 10.5px;
-      padding: 2px 7px;
-      border-radius: 3px;
-      background: var(--mint-tint);
-      color: var(--mint);
-    }
-
-    .harness-detail p {
-      margin: 0;
-      font-size: 13.5px;
-      color: var(--ink-soft);
-      line-height: 1.58;
-    }
-
-    .protocol-list {
-      display: grid;
-      grid-template-columns: 1fr;
-      border-top: 1px solid var(--rule);
-    }
-
-    .protocol-row {
-      display: grid;
-      grid-template-columns: 150px 1fr;
-      gap: 14px;
-      padding: 12px 0;
-      border-bottom: 1px solid var(--rule);
-      font-size: 13px;
-      align-items: baseline;
-    }
-
-    .protocol-key {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--ink);
-      display: flex;
-      align-items: center;
-      gap: 7px;
-    }
-
-    .protocol-key::before {
-      content: "◆";
-      font-size: 8px;
-      color: var(--crimson);
-    }
-
-    .protocol-val {
-      color: var(--ink-soft);
-    }
-
-    /* Radical Transparency Ledger */
-    .ledger-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 24px;
-    }
-
-    .ledger-card {
-      border: 1px solid var(--rule);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      padding: 24px;
-    }
-
-    .ledger-card--notes {
-      border-color: var(--rule-crimson);
-    }
-
-    .ledger-title {
-      font-family: var(--mono);
-      font-size: 12px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      margin: 0 0 16px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .dot-solid {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--mint);
-      display: inline-block;
-    }
-
-    .dot-ring {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      border: 1.5px solid var(--crimson);
-      display: inline-block;
-    }
-
-    .ledger-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .ledger-list li {
-      font-size: 13.5px;
-      color: var(--ink-soft);
-      padding-left: 18px;
-      position: relative;
-      line-height: 1.55;
-    }
-
-    .ledger-list li::before {
-      content: "";
-      position: absolute;
-      left: 0;
-      top: 8px;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--mint);
-    }
-
-    .ledger-card--notes .ledger-list li::before {
-      background: transparent;
-      border: 1.5px solid var(--crimson);
-    }
-
-    .ledger-list strong {
-      color: var(--ink);
-      font-weight: 500;
-    }
-
-    /* Install & Checksums */
-    .install-layout {
-      display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-      gap: 24px;
-      align-items: start;
-    }
-
-    .code-win {
-      border: 1px solid var(--rule-crimson);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      overflow: hidden;
-    }
-
-    .code-win-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 8px 12px;
-      background: var(--bg-recess);
-      border-bottom: 1px solid var(--rule);
-    }
-
-    .code-tabs {
-      display: flex;
-      gap: 4px;
-      flex-wrap: wrap;
-    }
-
-    .code-tab {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      padding: 5px 10px;
-      border-radius: 4px;
-      color: var(--ink-muted);
-      transition: all 150ms ease;
-    }
-
-    .code-tab:hover {
-      color: var(--ink);
-    }
-
-    .code-tab.is-active {
-      background: var(--crimson-tint);
-      color: var(--ink);
-    }
-
-    .copy-btn {
-      font-family: var(--mono);
-      font-size: 11px;
-      padding: 4px 10px;
-      border-radius: 4px;
-      border: 1px solid var(--rule-strong);
-      color: var(--ink-soft);
-      transition: all 150ms ease;
-      white-space: nowrap;
-    }
-
-    .copy-btn:hover {
-      border-color: var(--crimson);
-      color: var(--ink);
-    }
-
-    .copy-btn.is-copied {
-      border-color: var(--mint);
-      color: var(--mint);
-    }
-
-    .code-pre {
-      margin: 0;
-      padding: 18px 20px;
-      font-family: var(--mono);
-      font-size: 12px;
-      line-height: 1.65;
-      color: var(--ink-soft);
-      overflow-x: auto;
-      white-space: pre;
-    }
-
-    .tok-c { color: var(--ink-muted); }
-    .tok-k { color: var(--crimson-rose); }
-    .tok-s { color: var(--mint); }
-    .tok-f { color: var(--sky); }
-
-    [data-theme="light"] .tok-k { color: var(--crimson); }
-
-    .release-box {
-      border: 1px solid var(--rule);
-      border-radius: var(--radius);
-      background: var(--bg-panel);
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .release-actions {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .sha-list {
-      border-top: 1px solid var(--rule);
-      padding-top: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .sha-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-    }
-
-    .sha-file {
-      color: var(--ink-soft);
-      font-weight: 500;
-    }
-
-    .sha-hash {
-      cursor: pointer;
-      padding: 2px 6px;
-      border-radius: 3px;
-      border: 1px solid transparent;
-      transition: all 140ms ease;
-    }
-
-    .sha-hash:hover {
-      border-color: var(--rule-crimson);
-      color: var(--crimson-rose);
-      background: var(--crimson-tint);
-    }
-
-    /* Footer */
-    .footer-band {
-      padding: 48px clamp(20px, 4vw, 48px) 36px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .footer-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 20px;
-      flex-wrap: wrap;
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      padding-bottom: 28px;
-      border-bottom: 1px solid var(--rule);
-    }
-
-    .footer-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 18px;
-    }
-
-    .footer-links a:hover {
-      color: var(--crimson-rose);
-    }
-
-    .footer-wordmark {
-      font-family: var(--serif);
-      font-style: italic;
-      font-size: clamp(72px, 15vw, 176px);
-      line-height: 0.92;
-      letter-spacing: -0.04em;
-      color: transparent;
-      -webkit-text-stroke: 1px var(--rule-crimson);
-      text-align: center;
-      user-select: none;
-      margin-top: 24px;
-      padding-bottom: 8px;
-      pointer-events: none;
-    }
-
-    /* Interactive Artery Command Palette Modal */
-    .palette-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 100;
-      background: rgba(8, 5, 7, 0.72);
-      backdrop-filter: blur(6px);
-      display: none;
-      align-items: flex-start;
-      justify-content: center;
-      padding: min(14vh, 110px) 16px 24px;
-    }
-
-    .palette-backdrop.is-open {
-      display: flex;
-    }
-
-    .palette-modal {
-      width: 100%;
-      max-width: 580px;
-      border-radius: var(--radius-lg);
-      background: var(--bg-panel);
-      border: 1px solid var(--rule-crimson);
-      box-shadow: 0 32px 90px -20px rgba(0, 0, 0, 0.8);
-      overflow: hidden;
-    }
-
-    .palette-input-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--rule);
-    }
-
-    .palette-input {
-      flex: 1;
-      background: none;
-      border: none;
-      outline: none;
-      color: var(--ink);
-      font-family: var(--mono);
-      font-size: 13.5px;
-    }
-
-    .palette-input::placeholder {
-      color: var(--ink-muted);
-    }
-
-    .palette-list {
-      max-height: 340px;
-      overflow-y: auto;
-      padding: 6px;
-    }
-
-    .palette-item {
-      width: 100%;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px 12px;
-      border-radius: 6px;
-      text-align: left;
-      font-size: 13px;
-      color: var(--ink-soft);
-      transition: background-color 110ms ease;
-    }
-
-    .palette-item.is-selected,
-    .palette-item:hover {
-      background: var(--crimson-tint);
-      color: var(--ink);
-    }
-
-    .palette-item-meta {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-    }
-
-    .palette-foot {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 9px 14px;
-      border-top: 1px solid var(--rule);
-      background: var(--bg-recess);
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-muted);
-    }
-
-    /* Responsive */
-    @media (max-width: 960px) {
-      .hero-head,
-      .bench-grid,
-      .cortex-layout,
-      .install-layout,
-      .ledger-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .vitals {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-
-      .vital:nth-child(2) {
-        border-right: none;
-      }
-
-      .vital:nth-child(1),
-      .vital:nth-child(2) {
-        border-bottom: 1px solid var(--rule);
-      }
-
-      .arch-planes {
-        grid-template-columns: 1fr;
-      }
-
-      .plane-bridge {
-        flex-direction: row;
-        padding: 4px 0;
-      }
-
-      .organs-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .nav-links {
-        display: none;
-      }
-    }
-
-    @media (max-width: 640px) {
-      .shell, .topbar {
-        border-left: none;
-        border-right: none;
-      }
-
-      .topbar {
-        padding: 0 14px;
-        gap: 8px;
-      }
-
-      .brand {
-        gap: 7px;
-        font-size: 12px;
-      }
-
-      .brand-ver,
-      .hide-xs {
-        display: none;
-      }
-
-      .icon-btn {
-        padding: 0 8px;
-        gap: 5px;
-      }
-
-      .btn-primary--sm {
-        padding: 0 10px;
-        font-size: 12px;
-      }
-
-      .band::before, .band::after {
-        display: none;
-      }
-
-      .band {
-        padding: 44px 16px;
-      }
-
-      .vitals {
-        grid-template-columns: 1fr;
-      }
-
-      .vital {
-        border-right: none;
-        border-bottom: 1px solid var(--rule);
-      }
-
-      .vital:last-child {
-        border-bottom: none;
-      }
-
-      .race-row {
-        grid-template-columns: 110px 1fr 82px;
-        gap: 8px;
-      }
-
-      .race-name {
-        font-size: 12px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      .harness-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-
-      .protocol-row {
-        grid-template-columns: 1fr;
-        gap: 4px;
-      }
-
-      .pulse-strip {
-        grid-template-columns: 1fr;
-        gap: 6px;
-        padding: 8px 14px;
-      }
-
-      .pulse-meta {
-        white-space: normal;
-        font-size: 10.5px;
-      }
-
-      .pulse-canvas-wrap {
-        display: none;
-      }
-
-      .studio-status {
-        display: none;
-      }
-
-      .studio-caption-text {
-        white-space: normal;
-      }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        transition-duration: 0.01ms !important;
-        scroll-behavior: auto !important;
-      }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vesper: a native terminal for Windows and WSL</title>
+<meta name="description" content="A native terminal for Windows and WSL, with Git, files and coding agents built in. Minimize it and it shrinks to 2.76 MiB.">
+<meta name="theme-color" content="#e2a296">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Vesper: a native terminal for Windows and WSL">
+<meta property="og:description" content="A native terminal for Windows and WSL, with Git, files and coding agents built in. Minimize it and it shrinks to 2.76 MiB.">
+<meta property="og:url" content="https://nethangabrielb.github.io/Vesper/">
+<meta property="og:image" content="https://nethangabrielb.github.io/Vesper/screenshots/terminal.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Vesper: a native terminal for Windows and WSL">
+<meta name="twitter:description" content="A native terminal for Windows and WSL, with Git, files and coding agents built in. Minimize it and it shrinks to 2.76 MiB.">
+<meta name="twitter:image" content="https://nethangabrielb.github.io/Vesper/screenshots/terminal.png">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 L18.8 13.2 L30 16 L18.8 18.8 L16 30 L13.2 18.8 L2 16 L13.2 13.2 Z' fill='%23d4142f'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400..700&family=Jacquard+24&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* The page is one evening. Each .band is a flat step of dusk; no gradients.
+   Everything drawn (sun, star, moons, seconds) is made of the same square cell. */
+:root{
+  --dark:#220a14; --light:#fbe6df; --sun:#d4142f; --star:#ff4a5c; --night:#0d0912;
+  --black:"Jacquard 24","Old English Text MT",serif;
+  --text:"Familjen Grotesk","Segoe UI",sans-serif;
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+  --edge:clamp(20px,5.5vw,88px);
+  --fall:1.3s cubic-bezier(.3,0,.2,1);
+}
+*{box-sizing:border-box;margin:0}
+html{background:var(--night);scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{font:400 19px/1.5 var(--text);overflow-x:hidden}
+img,canvas{display:block}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:3px solid currentColor;outline-offset:4px}
+code,kbd{font:400 .86em var(--mono)}
+h1,h2,.hour{font-family:var(--black);font-weight:400}
+
+.band{background:var(--sky);color:var(--ink);padding:clamp(72px,9vw,136px) var(--edge);
+  transition:background-color var(--fall),color var(--fall)}
+.h18{--sky:#e2a296;--ink:var(--dark)}
+.h18b{--sky:#d58a86;--ink:var(--dark)}
+.h19{--sky:#c5727a;--ink:#1a060e}
+.h20{--sky:#8b3b57;--ink:var(--light)}
+.h21{--sky:#582341;--ink:var(--light)}
+.h22{--sky:#30152e;--ink:var(--light)}
+.h23{--sky:#180d1d;--ink:var(--light)}
+.h00{--sky:var(--night);--ink:var(--light)}
+.is-night .band{--sky:var(--night);--ink:var(--light)}
+
+/* ---------- 18:00, the sun ---------- */
+.hero{position:relative;padding-top:0;padding-bottom:clamp(56px,7vw,104px);overflow:hidden}
+.top{position:relative;z-index:3;display:flex;gap:28px;justify-content:flex-end;padding:26px 0;font-size:17px}
+.top a{text-decoration:none}.top a:hover{text-decoration:underline}
+.sun{position:absolute;z-index:0;left:74.5%;top:44px;transform:translateX(-50%)}
+.hero h1{position:relative;z-index:1;font-size:clamp(116px,26.5vw,430px);line-height:.72;
+  margin:clamp(20px,3vw,48px) 0 0 -.03em;letter-spacing:-.02em;pointer-events:none}
+.lede{position:relative;z-index:2;display:flex;flex-wrap:wrap;align-items:end;gap:28px 56px;
+  margin:clamp(28px,3.4vw,52px) 0 clamp(32px,3.4vw,52px)}
+.lede p{font-size:clamp(23px,2.1vw,31px);line-height:1.22;font-weight:500;letter-spacing:-.012em}
+.get{display:inline-block;background:var(--ink);color:var(--sky);text-decoration:none;font-weight:600;
+  padding:15px 22px 16px;transition:background-color var(--fall),color var(--fall)}
+.get:hover{text-decoration:underline}
+.stage{position:relative;z-index:2}
+.win{background:#0b090a;color:#d9c9cc;box-shadow:0 0 0 1px #0b090a;transform-origin:50% 100%;
+  transition:transform .55s cubic-bezier(.5,0,.8,.4),opacity .2s .35s,visibility 0s .55s}
+.bar{display:flex;align-items:center;justify-content:space-between;height:48px;padding-left:20px;font-size:16px}
+.bar button{height:100%;padding:0 22px;display:flex;align-items:center;gap:12px;background:var(--sun);color:#fff;font-weight:600}
+.bar button::before{content:"";width:13px;height:2px;background:currentColor}
+.bar button:hover{background:#b30f26}
+.win img{width:100%;height:auto}
+.asleep{position:absolute;inset:0 0 auto;visibility:hidden;opacity:0;color:var(--light);transition:opacity .5s}
+.asleep strong{display:block;font:400 clamp(76px,11vw,176px)/.85 var(--black)}
+.asleep p{max-width:25em;margin:22px 0 26px}
+.asleep button{border:2px solid;padding:12px 20px;font-weight:600}
+.asleep button:hover{background:var(--light);color:var(--night)}
+.is-night .win{transform:translateY(38vh) scale(.12,.04);opacity:0;visibility:hidden}
+.is-night .asleep{visibility:visible;opacity:1;transition:opacity .7s 1.5s}
+.wake .win{transition:transform .5s cubic-bezier(.16,1,.3,1),opacity .15s,visibility 0s}
+
+/* ---------- the hours ---------- */
+.row{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(36px,6vw,104px);align-items:start}
+.hour{font-size:clamp(116px,16vw,256px);line-height:.72;letter-spacing:-.01em;display:block;margin-bottom:.32em}
+.band h2{font:600 clamp(27px,2.7vw,40px)/1.12 var(--text);letter-spacing:-.022em;text-wrap:balance;margin-bottom:.55em}
+.say{max-width:31em}
+.say p+p{margin-top:.8em}
+.small{font-size:16px;line-height:1.5}
+
+.race{display:grid;gap:18px;padding-top:6px}
+.race div{display:grid;grid-template-columns:1fr auto;font-size:17px;gap:6px 16px}
+.race i{grid-column:1/-1;height:16px;width:calc(var(--ms)/1207*100%);background:var(--ink);transform-origin:0 50%;opacity:.5}
+.race .us{font-weight:700}.race .us i{background:var(--sun);opacity:1}
+.race.go i{animation:run calc(var(--ms)*1ms) linear both}
+@keyframes run{from{transform:scaleX(0)}}
+.again{justify-self:start;text-decoration:underline;text-underline-offset:.2em;padding:6px 0;font-size:17px}
+
+.palette{overflow:hidden;aspect-ratio:1157/921;border-radius:clamp(10px,1.6vw,22px);position:relative}
+.palette img{position:absolute;width:153.5%;height:auto;max-width:none;left:-26.79%;top:-16.29%}
+
+.wide{margin:clamp(40px,5vw,72px) calc(var(--edge)*-1) 0 0}
+.wide img{width:100%;height:auto}
+.names{align-self:end;font:400 clamp(17px,1.7vw,25px)/1.6 var(--mono);text-wrap:balance}
+
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(28px,4vw,64px)}
+.three h2{font-size:clamp(25px,2.1vw,31px);margin-bottom:.4em}
+
+.secs{display:grid;grid-template-columns:repeat(12,1fr);gap:clamp(4px,.6vw,9px);max-width:620px}
+.secs i{aspect-ratio:1;background:var(--star);transition:opacity .3s}
+.secs i.out{opacity:.16}
+
+/* ---------- night ---------- */
+.moons{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:44px 20px;margin:clamp(48px,6vw,88px) 0 48px}
+.moons figure{display:grid;justify-items:center;gap:20px}
+.moons figcaption{text-align:center;font-size:17px;line-height:1.35}
+.moons b{display:block;font-weight:600}
+.moons .us{color:var(--star)}
+
+.end{padding-bottom:40px}
+.end .say{max-width:34em}
+.cmd{display:flex;align-items:stretch;border:2px solid;margin:26px 0;max-width:100%}
+.cmd code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;padding:16px 18px;font-size:15px}
+.cmd button{padding:0 20px;border-left:2px solid;font-weight:600;min-width:6em}
+.cmd button:hover{background:var(--ink);color:var(--sky)}
+.end .get{background:var(--sun);color:#fff}
+.foot{display:flex;flex-wrap:wrap;gap:10px 30px;margin-top:clamp(80px,10vw,150px);font-size:16px}
+.foot span{margin-right:auto}
+
+@media (max-width:820px){
+  body{font-size:18px}
+  .row,.three{grid-template-columns:minmax(0,1fr)}
+  .sun{left:66%;top:68px}
+  .hero h1{font-size:39vw;margin-top:160px}
+  .lede{margin-top:38px}.lede br{display:none}.lede p{text-wrap:balance}
+  .win{margin-right:calc(var(--edge)*-1)}
+  .win .crop{overflow:hidden}.win img{width:190%;max-width:none;margin-left:-55%}
+  .wide{margin-left:calc(var(--edge)*-1);overflow-x:auto}.wide img{width:760px;max-width:none}
+  .moons{justify-content:space-around}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before{transition-duration:0s!important;transition-delay:0s!important;animation:none!important}
+}
+</style>
 </head>
 <body>
 
-  <!-- Top Navigation -->
-  <header class="topbar-wrap">
-    <nav class="topbar" aria-label="Primary">
-      <a class="brand" href="#top" id="brandHome">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z" fill="var(--crimson)"/>
-            <circle cx="12" cy="12" r="2.2" fill="var(--bg)"/>
-          </svg>
-        </span>
-        <span>VESPER</span>
-        <span class="brand-ver">0.2.0</span>
-      </a>
-
-      <div class="nav-links">
-        <a href="#benchmarks">Benchmarks</a>
-        <a href="#anatomy">Anatomy</a>
-        <a href="#cortex">Agents</a>
-        <a href="#honesty">Specs</a>
-        <a href="#install">Install</a>
-      </div>
-
-      <div class="nav-actions">
-        <button class="icon-btn" id="openPaletteBtn" type="button" title="Open interactive Artery Command Palette">
-          <span>Artery</span>
-          <span class="kbd hide-xs">Ctrl K</span>
-        </button>
-        <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle Blood Dark or Blood Light theme" title="Switch Plasma theme">
-          <span id="themeIcon" aria-hidden="true">◐</span>
-          <span class="hide-xs" id="themeLabel">Crimson</span>
-        </button>
-        <a class="icon-btn hide-xs" href="https://github.com/nethangabrielb/Vesper" target="_blank" rel="noopener">GitHub ↗</a>
-        <a class="btn-primary btn-primary--sm" href="https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/Vesper-0.2.0-windows-x64-portable.zip">Download</a>
-      </div>
-    </nav>
-  </header>
-
-  <main class="shell" id="top">
-
-    <!-- Live Hemoglobin Telemetry Strip -->
-    <div class="pulse-strip" aria-label="Hemoglobin engine telemetry trace">
-      <div class="pulse-meta">
-        <span class="pulse-dot" id="pulseDot"></span>
-        <span id="pulseReadout" class="tabular">HEMOGLOBIN · 77.7 MiB/s ANSI · D3D12</span>
-      </div>
-      <div class="pulse-canvas-wrap" aria-hidden="true">
-        <canvas id="ekgCanvas" width="600" height="24"></canvas>
-      </div>
-      <div class="pulse-controls" role="group" aria-label="Telemetry trace mode">
-        <button class="seg-btn is-active" data-ekg="burst" type="button">Burst</button>
-        <button class="seg-btn" data-ekg="idle" type="button">Idle 0%</button>
-        <button class="seg-btn" data-ekg="pause" type="button">Pause</button>
-      </div>
+<header class="band h18 hero" id="top">
+  <nav class="top" aria-label="Main">
+    <a href="https://github.com/nethangabrielb/Vesper">GitHub</a>
+    <a href="https://github.com/nethangabrielb/Vesper/blob/main/docs/BENCHMARKS.md">Benchmarks</a>
+    <a href="#install">Install</a>
+  </nav>
+  <canvas class="sun" id="sun" aria-hidden="true"></canvas>
+  <h1>Vesper</h1>
+  <div class="lede">
+    <p>A native terminal for Windows and WSL. <br>Minimize it and it all but disappears.</p>
+    <a class="get" href="https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/Vesper-0.2.0-windows-x64-portable.zip">Download for Windows, 5.6 MiB</a>
+  </div>
+  <div class="stage">
+    <div class="win" id="win">
+      <div class="bar"><span>Vesper</span><button id="min" type="button">Minimize</button></div>
+      <div class="crop"><img src="screenshots/terminal.png" width="1776" height="1152" alt="Vesper running: a list of coding agents on the left, and a terminal showing truecolor, styled underlines, Powerline and CJK text."></div>
     </div>
-
-    <!-- HERO -->
-    <section class="band band--hero">
-      <div class="eyebrow">
-        <a class="blood-pill" href="https://github.com/anomalyco/blood/releases/tag/v0.0.27" target="_blank" rel="noopener">
-          <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
-            <path d="M5 0.5C5 0.5 9.2 5.4 9.2 8.1C9.2 10.3 7.3 11.8 5 11.8C2.7 11.8 0.8 10.3 0.8 8.1C0.8 5.4 5 0.5 5 0.5Z"/>
-          </svg>
-          Built in Blood 0.0.27
-        </a>
-        <span>Project Hemoglobin · v0.2.0</span>
-        <span>Windows 11 x64 + WSL2</span>
-      </div>
-
-      <div class="hero-head">
-        <h1 class="hero-title">The Windows terminal, forged in <em>Blood.</em></h1>
-        <div>
-          <p class="hero-copy">
-            Hardware Direct3D 12 + ClearType rendering paired with an event-driven direct Linux PTY over WSL2. Twelve built-in native subsystems — Git, files, command history, telemetry, MCP, and AI coding harnesses — in an 11.4 MiB runtime with zero Electron.
-          </p>
-          <div class="hero-cta">
-            <a class="btn-primary" href="https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/Vesper-0.2.0-windows-x64-portable.zip">
-              Download v0.2.0 ZIP <span class="mono" style="font-size:11.5px;opacity:.88">5.62 MiB</span>
-            </a>
-            <a class="btn-secondary" href="#install">Quick Install</a>
-          </div>
-          <div class="hero-note">
-            <span>MIT License</span>
-            <span>Bundled JetBrains Mono</span>
-            <span>Zero telemetry</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 4 Headline Vital Signs -->
-      <div class="vitals tabular" aria-label="Headline measured benchmarks">
-        <div class="vital">
-          <div class="vital-num">77.7 <span style="font-size:14px;font-weight:400;color:var(--ink-muted)">MiB/s</span> <span class="vital-badge">#1</span></div>
-          <div class="vital-label">50K-line 256-color ANSI</div>
-          <div class="vital-sub">57.1 ms · beats WT, WezTerm, Rio</div>
-        </div>
-        <div class="vital">
-          <div class="vital-num">2.76 <span style="font-size:14px;font-weight:400;color:var(--ink-muted)">MiB</span> <span class="vital-badge">#1</span></div>
-          <div class="vital-label">Minimized live RAM</div>
-          <div class="vital-sub">GPU evicted · 34×–76× lighter</div>
-        </div>
-        <div class="vital">
-          <div class="vital-num">33.8 <span style="font-size:14px;font-weight:400;color:var(--ink-muted)">ms</span> <span class="vital-badge">#1</span></div>
-          <div class="vital-label">Command Palette p50</div>
-          <div class="vital-sub">1.87× faster than Windows Terminal</div>
-        </div>
-        <div class="vital">
-          <div class="vital-num">513 <span style="font-size:14px;font-weight:400;color:var(--ink-muted)">ms</span></div>
-          <div class="vital-label">Cold WSL2 startup</div>
-          <div class="vital-sub">2.0× vs WT · 150 ms warm window</div>
-        </div>
-      </div>
-
-      <!-- Interactive Native Vesper Window Showcase -->
-      <div class="studio-window" id="studioShowcase" aria-label="Real Direct3D 12 screenshots of Vesper 0.2.0">
-        <div class="studio-top" role="tablist" aria-label="Vesper view switcher">
-          <div class="studio-tabs">
-            <span class="studio-logo-pill">2× D3D12</span>
-            <button class="studio-tab is-active" role="tab" aria-selected="true" data-slide="0" type="button">Terminal</button>
-            <button class="studio-tab" role="tab" aria-selected="false" data-slide="1" type="button">Splits</button>
-            <button class="studio-tab" role="tab" aria-selected="false" data-slide="2" type="button">Artery Palette</button>
-            <button class="studio-tab" role="tab" aria-selected="false" data-slide="3" type="button">Marrow Settings</button>
-          </div>
-          <div class="studio-arrows">
-            <span class="hide-xs" style="color:#8f7c83;margin-right:6px">Keys <span style="color:#d5c4c9">1–4</span></span>
-            <button class="studio-arrow" id="prevSlide" type="button" aria-label="Previous screenshot">←</button>
-            <button class="studio-arrow" id="nextSlide" type="button" aria-label="Next screenshot">→</button>
-          </div>
-        </div>
-
-        <div class="studio-stage">
-          <img class="studio-slide is-active" src="screenshots/terminal.png" alt="Vesper 0.2.0 native Direct3D 12 terminal rendering truecolor, styles, curly underlines, sparklines, Powerline, Unicode, and Cortex agents sidebar" width="1776" height="1152">
-          <img class="studio-slide" src="screenshots/splits.png" alt="Vesper 0.2.0 Studio split panes and multi-tab workspace" width="1776" height="1152" loading="lazy">
-          <img class="studio-slide" src="screenshots/palette.png" alt="Vesper 0.2.0 Artery universal command palette showing 93 searchable commands" width="1776" height="1152" loading="lazy">
-          <img class="studio-slide" src="screenshots/settings.png" alt="Vesper 0.2.0 Marrow live Appearance settings with Crimson theme and opacity controls" width="1776" height="1152" loading="lazy">
-        </div>
-
-        <div class="studio-bar">
-          <div class="studio-caption">
-            <span class="studio-caption-tag" id="slideTag">01 / HEART</span>
-            <span class="studio-caption-text" id="slideCaption">Real 2× D3D12 + DirectWrite ClearType frame with bundled JetBrains Mono, truecolor, curly underlines, Powerline, and Cortex agents sidebar.</span>
-          </div>
-          <div class="studio-status tabular">
-            <span><strong>WSL 2</strong></span>
-            <span>D3D12</span>
-            <span>0.00% CPU</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- BENCHMARKS -->
-    <section class="band band--recess" id="benchmarks">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker">01 · Measured Performance</div>
-          <h2 class="sec-title">Measured on <em>real metal.</em></h2>
-          <p class="sec-lead">Head-to-head live Ubuntu WSL2 benchmarks run on the exact same Windows 11 laptop — focused on the throughput, memory, startup, and responsiveness metrics you feel every hour.</p>
-        </div>
-        <div class="machine-chip tabular">
-          Windows 11 Build 26300 · i5-13420H (12T)<br>
-          Intel UHD + RTX 4050 · WSL2 Ubuntu 6.18
-        </div>
-      </div>
-
-      <div class="bench-tabs" role="tablist" aria-label="Benchmark category">
-        <button class="bench-tab is-active" role="tab" aria-selected="true" data-bench="ansi" type="button">ANSI Throughput</button>
-        <button class="bench-tab" role="tab" aria-selected="false" data-bench="minram" type="button">Minimized RAM</button>
-        <button class="bench-tab" role="tab" aria-selected="false" data-bench="palette" type="button">Command Palette</button>
-        <button class="bench-tab" role="tab" aria-selected="false" data-bench="startup" type="button">Cold Startup</button>
-        <button class="bench-tab" role="tab" aria-selected="false" data-bench="idleram" type="button">Idle PrivWS</button>
-        <button class="bench-tab" role="tab" aria-selected="false" data-bench="disk" type="button">Disk Size</button>
-      </div>
-
-      <div class="bench-grid">
-        <div class="bench-card">
-          <div>
-            <div class="bench-card-head">
-              <div>
-                <h3 class="bench-card-title" id="benchTitle">50,000-Line 256-Color ANSI Throughput</h3>
-                <p class="bench-card-sub" id="benchSub">Live Ubuntu WSL2 shell streaming 4.44 MiB of styled SGR output</p>
-              </div>
-              <span class="bench-direction" id="benchDir">HIGHER IS BETTER</span>
-            </div>
-            <div class="race-list tabular" id="raceList" style="margin-top:20px"></div>
-          </div>
-          <div class="bench-verdict">
-            <span id="benchVerdict"><strong>#1 fastest tested:</strong> 57.1 ms (77.7 MiB/s) — beats Windows Terminal, WezTerm, Rio (5.0×), and conhost (9.7×).</span>
-            <a href="https://github.com/nethangabrielb/Vesper/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener" class="mono" style="font-size:11.5px;color:var(--crimson-rose)">Full BENCHMARKS.md ↗</a>
-          </div>
-        </div>
-
-        <aside class="delta-panel" aria-label="Project Hemoglobin 0.1.0 to 0.2.0 engine gains">
-          <div>
-            <div class="delta-title">Project Hemoglobin · 0.1.0 → 0.2.0</div>
-            <p class="delta-sub">Controlled deterministic gains across engine, GPU, PTY, and shell hooks.</p>
-          </div>
-          <div class="delta-rows tabular">
-            <div class="delta-row">
-              <div>
-                <span class="delta-metric">Bash Prompt + Echo</span>
-                <span class="delta-shift">49.02 → 0.32 ms / prompt</span>
-              </div>
-              <span class="delta-gain">153× faster</span>
-            </div>
-            <div class="delta-row">
-              <div>
-                <span class="delta-metric">Minimized Demo WS</span>
-                <span class="delta-shift">174.36 → 0.56 MiB</span>
-              </div>
-              <span class="delta-gain">−99.7%</span>
-            </div>
-            <div class="delta-row">
-              <div>
-                <span class="delta-metric">GPU WC Upload WS</span>
-                <span class="delta-shift">24.27 → 1.96 MiB</span>
-              </div>
-              <span class="delta-gain">−91.9%</span>
-            </div>
-            <div class="delta-row">
-              <div>
-                <span class="delta-metric">Demo Private WS</span>
-                <span class="delta-shift">90.71 → 43.06 MiB</span>
-              </div>
-              <span class="delta-gain">−52.5%</span>
-            </div>
-            <div class="delta-row">
-              <div>
-                <span class="delta-metric">Live Keystroke p50</span>
-                <span class="delta-shift">53.9 → 26.2 ms (17.0 ms min)</span>
-              </div>
-              <span class="delta-gain">−51.5%</span>
-            </div>
-            <div class="delta-row">
-              <div>
-                <span class="delta-metric">DirectWrite ASCII CPU</span>
-                <span class="delta-shift">855 → 513 µs avg</span>
-              </div>
-              <span class="delta-gain">−40.0%</span>
-            </div>
-            <div class="delta-row">
-              <div>
-                <span class="delta-metric">Headless WARP Cold</span>
-                <span class="delta-shift">987.2 → 245.0 ms</span>
-              </div>
-              <span class="delta-gain">4.03× faster</span>
-            </div>
-          </div>
-        </aside>
-      </div>
-
-      <details class="bench-more">
-        <summary>Inspect the full live same-machine 6-terminal comparison ledger</summary>
-        <div class="table-scroll">
-          <table class="spec-table tabular">
-            <thead>
-              <tr>
-                <th>Benchmark (Live Ubuntu WSL2)</th>
-                <th class="num">Vesper 0.2.0</th>
-                <th class="num">Vesper 0.1.0</th>
-                <th class="num">Windows Terminal</th>
-                <th class="num">WezTerm</th>
-                <th class="num">Rio 0.6.1</th>
-                <th class="num">Alacritty 0.17</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>50K-Line 256-Color ANSI</td>
-                <td class="num win">57.1 ms · 77.7 MiB/s</td>
-                <td class="num">76.2 ms · 58.2</td>
-                <td class="num">62.1 ms · 71.4</td>
-                <td class="num">72.0 ms · 61.6</td>
-                <td class="num">287.3 ms · 15.4</td>
-                <td class="num">—</td>
-              </tr>
-              <tr>
-                <td>Minimized 6.5 s (Main WS / PrivWS)</td>
-                <td class="num win">2.76 / 1.98 MiB</td>
-                <td class="num">160.4 / 87.8</td>
-                <td class="num">115.5 / 38.1</td>
-                <td class="num">94.6 / 50.9</td>
-                <td class="num">209.1 / 129.1</td>
-                <td class="num">106.6 / 73.4</td>
-              </tr>
-              <tr>
-                <td>Command Palette Ctrl+Shift+P (p50 / p95)</td>
-                <td class="num win">33.8 / 56.1 ms</td>
-                <td class="num">34.8 / 65.0 ms</td>
-                <td class="num">63.0 / 184.3 ms</td>
-                <td class="num">40.7 / 100.4 ms</td>
-                <td class="num">N/A</td>
-                <td class="num">N/A</td>
-              </tr>
-              <tr>
-                <td>Cold Startup (p50 / min)</td>
-                <td class="num win">513.0 / 497.6 ms</td>
-                <td class="num">1,087 / 986 ms</td>
-                <td class="num">1,032 / 939 ms</td>
-                <td class="num">803 / 696 ms</td>
-                <td class="num">1,207 / 1,158 ms</td>
-                <td class="num">383 / 363 ms*</td>
-              </tr>
-              <tr>
-                <td>Warm New Window (IPC)</td>
-                <td class="num win">150.3 ms (0.35 ms pipe)</td>
-                <td class="num">Cold only</td>
-                <td class="num">New host</td>
-                <td class="num">Mux daemon</td>
-                <td class="num">Cold only</td>
-                <td class="num">alacritty msg</td>
-              </tr>
-              <tr>
-                <td>Idle Private Working Set (Main / Tree)</td>
-                <td class="num win">34.94 / 41.51 MiB</td>
-                <td class="num">84.35 / 90.91</td>
-                <td class="num">28.10 / 35.37</td>
-                <td class="num">38.35 / 45.77</td>
-                <td class="num">129.89 / 136.50</td>
-                <td class="num">45.21 / 52.57</td>
-              </tr>
-              <tr>
-                <td>Idle CPU (4 s, 12 cores)</td>
-                <td class="num win">0.0000%</td>
-                <td class="num">0.0651%</td>
-                <td class="num">0.0000%</td>
-                <td class="num">0.0000%</td>
-                <td class="num">0.0325%</td>
-                <td class="num">0.0000%</td>
-              </tr>
-              <tr>
-                <td>Disk Footprint (Runtime / ZIP)</td>
-                <td class="num win">11.4 / 5.6 MiB</td>
-                <td class="num">9.3 / 4.6 MiB</td>
-                <td class="num">OS built-in</td>
-                <td class="num">191.9 / 67.5 MiB</td>
-                <td class="num">24.1 / 12.0 MiB</td>
-                <td class="num">5.7 MiB*</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-    </section>
-
-    <!-- ANATOMY: 12 NATIVE SUBSYSTEMS -->
-    <section class="band" id="anatomy">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker">02 · System Architecture</div>
-          <h2 class="sec-title">Twelve organs. <em>Zero</em> browser.</h2>
-          <p class="sec-lead">Every feature is compiled natively in Blood 0.0.27 and C23 Direct3D 12 — split cleanly across the Windows GPU host, a zero-poll named-pipe transport, and native WSL2 Linux helpers.</p>
-        </div>
-      </div>
-
-      <!-- Interactive Circulatory Plane Diagram -->
-      <div class="arch-box" aria-label="Interactive Vesper architecture diagram">
-        <div class="arch-planes">
-          <div class="plane is-focus" data-plane="win">
-            <div class="plane-head"><span>Windows 11 Host</span><span>Native Blood + C23</span></div>
-            <h3 class="plane-title">Vesper.exe · Direct3D 12</h3>
-            <div class="plane-nodes">
-              <button class="node-chip is-active" data-node="heart" type="button">Heart D3D12</button>
-              <button class="node-chip" data-node="plasma" type="button">Plasma UI</button>
-              <button class="node-chip" data-node="studio" type="button">Studio</button>
-              <button class="node-chip" data-node="artery" type="button">Artery</button>
-              <button class="node-chip" data-node="marrow" type="button">Marrow</button>
-              <button class="node-chip" data-node="stasis" type="button">Stasis</button>
-              <button class="node-chip" data-node="relay" type="button">vesper-relay MCP</button>
-            </div>
-          </div>
-
-          <div class="plane-bridge" aria-hidden="true">
-            <span>⇄</span>
-            <span>64 KiB</span>
-            <span>0 Hz</span>
-          </div>
-
-          <div class="plane" data-plane="bridge">
-            <div class="plane-head"><span>Transport</span><span>Event-Driven</span></div>
-            <h3 class="plane-title">Direct Linux PTY &amp; IPC</h3>
-            <div class="plane-nodes">
-              <button class="node-chip" data-node="pipe" type="button">Overlapped Pipes</button>
-              <button class="node-chip" data-node="pty" type="button">vesper-pty</button>
-              <button class="node-chip" data-node="mux" type="button">3-Lane --mux</button>
-              <button class="node-chip" data-node="ipc" type="button">Warm IPC 0.35ms</button>
-            </div>
-          </div>
-
-          <div class="plane-bridge" aria-hidden="true">
-            <span>⇄</span>
-            <span>pidfd</span>
-            <span>exec</span>
-          </div>
-
-          <div class="plane" data-plane="wsl">
-            <div class="plane-head"><span>WSL2 Linux</span><span>Zero-Subprocess</span></div>
-            <h3 class="plane-title">vesper-bridge · Shell &amp; /proc</h3>
-            <div class="plane-nodes">
-              <button class="node-chip" data-node="cortex" type="button">Cortex Agents</button>
-              <button class="node-chip" data-node="vein" type="button">Vein Files</button>
-              <button class="node-chip" data-node="clot" type="button">Clot Git</button>
-              <button class="node-chip" data-node="echo" type="button">Echo History</button>
-              <button class="node-chip" data-node="pulse" type="button">Pulse /proc</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="arch-inspector" id="archInspector">
-          <span id="archText">Unified dynamic 512→2048 R8G8B8A8 glyph atlas with A→R SRV swizzle, 256 KiB upload strip, on-disk <code>pso_v1.cache</code>, <code>Present1</code> dirty rects, and automatic 5 s GPU residency eviction down to 2.76 MiB.</span>
-          <code id="archBadge">Heart · D3D12 + DirectWrite</code>
-        </div>
-      </div>
-
-      <!-- 12 Subsystems Editorial Index -->
-      <div class="organs-grid">
-        <article class="organ-item">
-          <div class="organ-num">01</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Heart</span><span class="organ-role">D3D12 Terminal Engine</span></div>
-            <p class="organ-desc">Hardware Direct3D 12 + ClearType with on-disk <code>ID3D12PipelineLibrary</code> PSO cache, 95-glyph L1 ASCII fast-path, one-shot <code>ALLOW_TEARING</code> urgent frames, SIMD VT500 parser, Kitty graphics, Zstd cold scrollback, GPU eviction, and lazy UIA COM.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">02</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Cortex</span><span class="organ-role">AI Coding Harness Host</span></div>
-            <p class="organ-desc">Built-in discovery, launch, and session resume for <code>omp</code>, <code>pi</code>, <code>opencode</code>, <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>gemini</code>, and <code>aider</code> with DEC 2026 sync output, CSI-u keys, <code>OSC 7501</code> states, and crash mode recovery.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">03</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Plasma</span><span class="organ-role">Crimson Design System</span></div>
-            <p class="organ-desc">Crimson Studio plus Blood Dark/Light, Catppuccin, Ayu, Dracula, Everforest, Flexoki, Gruvbox, and Kanagawa themes; bundled static JetBrains Mono (<code>SIL OFL 1.1</code>) loaded privately; Glass/Mica toggle and live HLSL shader reload.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">04</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Studio</span><span class="organ-role">Workspaces &amp; Splits</span></div>
-            <p class="organ-desc">Multi-window warm handoff (150 ms), tabs, splits, zoom, Studio / Focus / Zen / Void / global Quick Terminal modes, scrollback search, prompt jumping, clickable <code>OSC 8</code> &amp; <code>file:line</code> links, and optional <code>tmux</code> persistence.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">05</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Artery</span><span class="organ-role">Command Palette · 33.8 ms</span></div>
-            <p class="organ-desc">Single-frame <code>Ctrl+Shift+P</code> universal fuzzy launcher over commands, tabs, panes, projects, agents, Git workflows, history, processes, and live settings with zero synchronous disk stalls.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">06</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Vein</span><span class="organ-role">File Explorer &amp; Preview</span></div>
-            <p class="organ-desc"><code>.gitignore</code>-aware fuzzy file search via <code>git ls-files -z</code>, O(1) Git status badges, confirmation-gated create/rename/move/delete, symlink refusal, binary detection, inline PNG viewer, and syntax-highlighted previews.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">07</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Clot</span><span class="organ-role">Interactive Git</span></div>
-            <p class="organ-desc">Status overview, staged/unstaged/untracked diffs, stage/unstage, commit, branch management, auto-<code>cd</code> worktree creation, stash, history log, fetch/pull/push, conflict tools, and native Git <code>fsmonitor</code> compatibility.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">08</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Echo</span><span class="organ-role">Private History · 0.32 ms</span></div>
-            <p class="organ-desc">Zero-subprocess Bash, Zsh, and Fish hooks recording project history and inline suggestions 153× faster than 0.1.0, locked to <code>0700</code>/<code>0600</code> permissions with leading-space exclusion, symlink refusal, favorites, and 2 MiB rotation.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">09</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Pulse</span><span class="organ-role">Dual-Side Telemetry</span></div>
-            <p class="organ-desc">Zero-subprocess Linux <code>/proc</code> metrics (CPU, RAM, disk, network, load, tasks), foreground pane CPU &amp; RSS isolation, cached-delta Windows host telemetry (<code>vesper-pulse.exe</code>), process search, and gated kill.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">10</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Stasis</span><span class="organ-role">Workspace Recovery</span></div>
-            <p class="organ-desc">Atomic persistence for multi-tab and split-pane layouts, named project workspaces, and direct zero-throwaway startup recovery across restarts.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">11</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">Marrow</span><span class="organ-role">Config &amp; 0 Hz Reload</span></div>
-            <p class="organ-desc">Visual Appearance, Text, Terminal, Behavior, and Shortcuts tabs backed by TOML with event-driven <code>FindFirstChangeNotificationW</code> hot-reload, Ghostty config import detection, and scriptable CLI flags.</p>
-          </div>
-        </article>
-
-        <article class="organ-item">
-          <div class="organ-num">12</div>
-          <div>
-            <div class="organ-head"><span class="organ-name">PTY &amp; MCP</span><span class="organ-role">Transport + Approval Relay</span></div>
-            <p class="organ-desc">Overlapped Win32 pipes, Linux <code>pidfd_open</code> reaping, 64 KiB coalesced writes, <code>exec</code> handoff, 3-lane <code>--mux</code>, ConPTY &amp; WebSocket PTY modes, plus stdio MCP (<code>vesper-relay.exe</code>) requiring explicit 60 s human approval per call.</p>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- CORTEX: AGENTIC CODING HARNESSES -->
-    <section class="band band--recess" id="cortex">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker">03 · Cortex · Agent-First Engineering</div>
-          <h2 class="sec-title">First-class host for <em>every</em> coding agent.</h2>
-          <p class="sec-lead">Modern agents emit rapid multi-kilobyte diffs, alternate-screen TUIs, and extended keyboard chords. Vesper keeps host overhead flat through standard terminal protocols — never brittle agent hacks.</p>
-        </div>
-      </div>
-
-      <div class="cortex-layout">
-        <div>
-          <div class="harness-grid" role="tablist" aria-label="Supported AI coding harnesses">
-            <button class="harness-btn is-active" data-agent="omp" type="button"><span class="harness-cmd">omp</span><span class="harness-kind">Oh My Pi</span></button>
-            <button class="harness-btn" data-agent="pi" type="button"><span class="harness-cmd">pi</span><span class="harness-kind">Pi Agent</span></button>
-            <button class="harness-btn" data-agent="opencode" type="button"><span class="harness-cmd">opencode</span><span class="harness-kind">OpenCode</span></button>
-            <button class="harness-btn" data-agent="claude" type="button"><span class="harness-cmd">claude</span><span class="harness-kind">Claude Code</span></button>
-            <button class="harness-btn" data-agent="codex" type="button"><span class="harness-cmd">codex</span><span class="harness-kind">Codex CLI</span></button>
-            <button class="harness-btn" data-agent="agy" type="button"><span class="harness-cmd">agy</span><span class="harness-kind">Antigravity</span></button>
-            <button class="harness-btn" data-agent="gemini" type="button"><span class="harness-cmd">gemini</span><span class="harness-kind">Gemini CLI</span></button>
-            <button class="harness-btn" data-agent="aider" type="button"><span class="harness-cmd">aider</span><span class="harness-kind">Aider</span></button>
-          </div>
-
-          <div class="harness-detail" id="harnessDetail">
-            <div class="harness-detail-top">
-              <span class="harness-detail-name" id="agentTitle">omp · Oh My Pi</span>
-              <span class="harness-detail-badge" id="agentBadge">Native Cortex Launcher</span>
-            </div>
-            <p id="agentDesc">Streams rapid Markdown, diffs, and synchronized TUI updates through DEC 2026 frame batching and 77.7 MiB/s 256-color ANSI throughput without tearing or stalled input.</p>
-          </div>
-        </div>
-
-        <div class="protocol-list" aria-label="Terminal protocol guarantees">
-          <div class="protocol-row">
-            <div class="protocol-key">DEC 2026 Sync</div>
-            <div class="protocol-val">Pre-scans synchronized output frames so rapid TUI redraws never tear mid-diff.</div>
-          </div>
-          <div class="protocol-row">
-            <div class="protocol-key">CSI-u / Kitty Keys</div>
-            <div class="protocol-val">Native <code>Shift+Enter</code>, <code>Ctrl+J</code>, Escape, and interrupt forwarding with zero swallowed chords.</div>
-          </div>
-          <div class="protocol-row">
-            <div class="protocol-key">Alt+Arrow Routing</div>
-            <div class="protocol-val">Passes straight to readline/Aider/Pi on single-pane tabs; navigates splits when split.</div>
-          </div>
-          <div class="protocol-row">
-            <div class="protocol-key">256 KiB Paste</div>
-            <div class="protocol-val">Bit-exact bracketed paste verified across 256 KiB payloads without truncation or draft loss.</div>
-          </div>
-          <div class="protocol-row">
-            <div class="protocol-key">OSC 7501 + 133;D</div>
-            <div class="protocol-val">Live agent activity &amp; attention badges plus automatic leaked-mode reset after crashes.</div>
-          </div>
-          <div class="protocol-row">
-            <div class="protocol-key">2 ms / 64 KiB Cap</div>
-            <div class="protocol-val">Background agent tabs stay bounded with zero off-screen GPU submits while foreground stays crisp.</div>
-          </div>
-          <div class="protocol-row">
-            <div class="protocol-key">Approval MCP</div>
-            <div class="protocol-val"><code>vesper-relay.exe</code> exposes 6 workspace tools — every request requires explicit 60 s human approval.</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- RADICAL TRANSPARENCY -->
-    <section class="band" id="honesty">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker">04 · Engineering Ledger</div>
-          <h2 class="sec-title">Radical <em>transparency.</em></h2>
-          <p class="sec-lead">Everything verified before shipping v0.2.0 — alongside the exact bounds and trade-offs we think every developer deserves to know up front.</p>
-        </div>
-      </div>
-
-      <div class="ledger-grid">
-        <div class="ledger-card">
-          <h3 class="ledger-title"><span class="dot-solid"></span> Verified &amp; shipped in 0.2.0</h3>
-          <ul class="ledger-list">
-            <li><strong>965 / 965 Windows Blood unit tests</strong> passing across <code>vt</code>, <code>pty</code>, <code>ui.terminal</code>, and <code>bterm</code>, plus 0 errors and 0 warnings on <code>blood check</code> and <code>blood lint</code>.</li>
-            <li><strong>Native C23 D3D12 smoke suite</strong> compiled with <code>-Wall -Wextra -Werror</code> verified on both WARP and Hardware D3D12 (<code>d3d12_errs=0</code>, <code>handles_delta=0</code>, <code>pso_v1.cache</code> reload).</li>
-            <li><strong>5 WSL2 Linux integration suites</strong> covering Vein files, Clot Git, signals, Stasis persistence, workloads, 256 KiB paste, <code>--mux</code>, and Bash/Zsh/Fish prompt overhead.</li>
-            <li><strong>5 native release binaries</strong> compiled with <code>--release --opt 3 --lto thin</code> plus 4 static JetBrains Mono TTFs in 11.4 MiB unpacked (5.62 MiB portable ZIP).</li>
-            <li><strong>Zero telemetry &amp; zero browser engine:</strong> MIT licensed, offline-first, no cloud account, no background updater phoning home.</li>
-          </ul>
-        </div>
-
-        <div class="ledger-card ledger-card--notes">
-          <h3 class="ledger-title"><span class="dot-ring"></span> Honest notes &amp; current bounds</h3>
-          <ul class="ledger-list">
-            <li><strong>Pinned to pre-1.0 Blood 0.0.27:</strong> Built and verified specifically against Blood <code>0.0.27</code>. Other pre-1.0 Blood versions may require language or <code>ui</code> updates.</li>
-            <li><strong>Unsigned Windows binary:</strong> Windows SmartScreen may prompt on first run. Verify your download against the published <code>SHA256SUMS.txt</code> before launching.</li>
-            <li><strong>Hybrid GPU driver floor:</strong> On Optimus laptops (Intel UHD + NVIDIA RTX), ~63–65 MiB of any HW Direct3D Total WS is shared vendor driver images. Vesper's true resident Private WS is <strong>34.9 MiB</strong> (and 58.7 / 25.6 MiB on software WARP).</li>
-            <li><strong>First-ever PSO warmup:</strong> The very first launch compiles a 163 KiB on-disk <code>pso_v1.cache</code> (~885 ms once); every cold launch after reloads it in <strong>513 ms p50</strong>.</li>
-            <li><strong>Single-pane minimalism:</strong> Bare OpenGL Alacritty cold-starts faster (383 ms) if you only want a single-pane window without tabs, splits, palette, Git, or file previews.</li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <!-- INSTALL & RELEASE -->
-    <section class="band band--recess" id="install">
-      <div class="sec-head">
-        <div>
-          <div class="sec-kicker">05 · Release v0.2.0</div>
-          <h2 class="sec-title">Ready in <em>five megabytes.</em></h2>
-          <p class="sec-lead">Run straight from the portable ZIP or install per-user with Desktop &amp; Start Menu shortcuts — no administrator privileges and no system font installation required.</p>
-        </div>
-      </div>
-
-      <div class="install-layout">
-        <div class="code-win">
-          <div class="code-win-bar">
-            <div class="code-tabs" role="tablist" aria-label="Install method">
-              <button class="code-tab is-active" data-snippet="quick" type="button">Quick Install</button>
-              <button class="code-tab" data-snippet="verify" type="button">Verify SHA-256</button>
-              <button class="code-tab" data-snippet="source" type="button">Build from Source</button>
-            </div>
-            <button class="copy-btn" id="copySnippetBtn" type="button">Copy</button>
-          </div>
-          <pre class="code-pre" id="codeSnippet"></pre>
-        </div>
-
-        <div class="release-box">
-          <div class="release-actions">
-            <a class="btn-primary" href="https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/Vesper-0.2.0-windows-x64-portable.zip">
-              Download Portable ZIP · 5.62 MiB
-            </a>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <a class="btn-secondary" href="https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a>
-              <a class="btn-secondary" href="https://github.com/nethangabrielb/Vesper/releases/tag/v0.2.0" target="_blank" rel="noopener">v0.2.0 Notes ↗</a>
-            </div>
-          </div>
-
-          <div class="sha-list" aria-label="Verified SHA-256 release checksums (click any hash to copy)">
-            <div class="mono" style="font-size:10.5px;color:var(--ink-muted);letter-spacing:.06em;text-transform:uppercase">Verified SHA-256 (click to copy)</div>
-            <div class="sha-row">
-              <span class="sha-file">Vesper-0.2.0-portable.zip</span>
-              <button class="sha-hash" type="button" data-copy="c4853e67d35b0b53e65911328eec65e1e1e25f5ad86c69ba352acd051771bfc7" title="Click to copy full SHA-256">c4853e67…71bfc7</button>
-            </div>
-            <div class="sha-row">
-              <span class="sha-file">Vesper.exe</span>
-              <button class="sha-hash" type="button" data-copy="f4d3d7ebc1319f6a138ffa80c431dea86596e0326ddd85d4be6a7936d6b11694" title="Click to copy full SHA-256">f4d3d7eb…b11694</button>
-            </div>
-            <div class="sha-row">
-              <span class="sha-file">vesper-pty (WSL2)</span>
-              <button class="sha-hash" type="button" data-copy="069d4b18033b976bb00ce9bf2af07ce55054655c566cda352910241b8e420e7e" title="Click to copy full SHA-256">069d4b18…420e7e</button>
-            </div>
-            <div class="sha-row">
-              <span class="sha-file">vesper-bridge (WSL2)</span>
-              <button class="sha-hash" type="button" data-copy="31d12ec8003a1ffbc3be834237da483826ca53fae2f470ab5136b8195101dc6b" title="Click to copy full SHA-256">31d12ec8…01dc6b</button>
-            </div>
-            <div class="sha-row">
-              <span class="sha-file">vesper-relay.exe (MCP)</span>
-              <button class="sha-hash" type="button" data-copy="808c181870163e12056b50b38293468d08d2a670e64b2494c56a2a1a4cbbd1c9" title="Click to copy full SHA-256">808c1818…bbd1c9</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- FOOTER -->
-    <footer class="footer-band">
-      <div class="footer-row">
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-          <span style="color:var(--ink);font-weight:600;letter-spacing:.1em">VESPER 0.2.0</span>
-          <span>Project Hemoglobin</span>
-          <span>·</span>
-          <a class="blood-pill" href="https://blood.so" target="_blank" rel="noopener">
-            <svg width="9" height="11" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
-              <path d="M5 0.5C5 0.5 9.2 5.4 9.2 8.1C9.2 10.3 7.3 11.8 5 11.8C2.7 11.8 0.8 10.3 0.8 8.1C0.8 5.4 5 0.5 5 0.5Z"/>
-            </svg>
-            blood.so
-          </a>
-        </div>
-        <div class="footer-links">
-          <a href="https://github.com/nethangabrielb/Vesper" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://github.com/nethangabrielb/Vesper/releases/tag/v0.2.0" target="_blank" rel="noopener">Releases</a>
-          <a href="https://github.com/nethangabrielb/Vesper/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">Benchmarks</a>
-          <a href="https://github.com/nethangabrielb/Vesper/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
-          <a href="#top">Top ↑</a>
-        </div>
-      </div>
-      <div class="footer-wordmark" aria-hidden="true">Vesper</div>
-    </footer>
-  </main>
-
-  <!-- Interactive Artery Command Palette Modal (Ctrl+K) -->
-  <div class="palette-backdrop" id="paletteBackdrop" role="dialog" aria-modal="true" aria-label="Artery Command Palette">
-    <div class="palette-modal">
-      <div class="palette-input-row">
-        <span class="mono" style="color:var(--crimson);font-size:13px">›</span>
-        <input class="palette-input" id="paletteInput" type="text" placeholder="Filter Vesper commands, views, benchmarks, actions..." autocomplete="off" spellcheck="false">
-        <button class="kbd" id="closePaletteBtn" type="button">Esc</button>
-      </div>
-      <div class="palette-list" id="paletteList" role="listbox"></div>
-      <div class="palette-foot">
-        <span id="paletteCount">14 commands</span>
-        <span>↑↓ Move · ↵ Run · Esc Close</span>
-      </div>
+    <div class="asleep" id="asleep" aria-live="polite">
+      <strong id="mib">100.29 MiB</strong>
+      <p>Your shells are still running. After five seconds minimized, Vesper hands its graphics memory back to Windows. The sun was 100.29 MiB. The star is what’s left, drawn to the same scale: one square is 32 KiB.</p>
+      <button id="restore" type="button">Bring it back</button>
     </div>
   </div>
+</header>
 
-  <script>
-    (function () {
-      const root = document.documentElement;
+<main>
+<section class="band h18b">
+  <div class="row">
+    <div class="say">
+      <span class="hour">18:04</span>
+      <h2>Open it, and it’s open.</h2>
+      <p>Half a second from a cold start to a window. A second window takes 150 milliseconds.</p>
+      <p>Alacritty is quicker still, if one bare pane is all you want.</p>
+    </div>
+    <div class="race" id="race">
+      <div><span>Alacritty</span><span>383 ms</span><i style="--ms:383"></i></div>
+      <div class="us"><span>Vesper</span><span>513 ms</span><i style="--ms:513"></i></div>
+      <div><span>WezTerm</span><span>803 ms</span><i style="--ms:803"></i></div>
+      <div><span>Windows Terminal</span><span>1,032 ms</span><i style="--ms:1032"></i></div>
+      <div><span>Rio</span><span>1,207 ms</span><i style="--ms:1207"></i></div>
+      <button class="again" id="again" type="button">Run it again in real time</button>
+    </div>
+  </div>
+</section>
 
-      /* ---------- Theme Toggle (Crimson Dark / Blood Light) ---------- */
-      const themeToggle = document.getElementById("themeToggle");
-      const themeLabel = document.getElementById("themeLabel");
-      const themeIcon = document.getElementById("themeIcon");
+<section class="band h19">
+  <div class="row">
+    <div class="say">
+      <span class="hour">19:10</span>
+      <h2>Everything answers to one shortcut.</h2>
+      <p><kbd>Ctrl+Shift+P</kbd> finds commands, files, branches, history and running processes. You can leave the mouse where it is.</p>
+    </div>
+    <div class="palette"><img src="screenshots/palette.png" width="1776" height="1152" loading="lazy" alt="The Vesper command palette, listing tab and pane commands with their shortcuts. 93 commands in total."></div>
+  </div>
+</section>
 
-      function applyTheme(next, persist = true) {
-        root.setAttribute("data-theme", next);
-        themeLabel.textContent = next === "light" ? "Blood Light" : "Crimson";
-        themeIcon.textContent = next === "light" ? "☀" : "◐";
-        if (persist) {
-          try { localStorage.setItem("vesper-theme", next); } catch (_) {}
-        }
-      }
+<section class="band h20">
+  <div class="row">
+    <div class="say">
+      <span class="hour">20:30</span>
+      <h2>Put the agents to work side by side.</h2>
+      <p>Vesper finds the coding agents you already have, starts them for you, and picks Claude Code and Codex sessions back up where you left them.</p>
+    </div>
+    <p class="names">claude, codex, opencode, gemini, aider, omp, pi, agy</p>
+  </div>
+  <div class="wide"><img src="screenshots/splits.png" width="1776" height="1152" loading="lazy" alt="Vesper with the agent list open and three split panes."></div>
+</section>
 
-      try {
-        const saved = localStorage.getItem("vesper-theme");
-        applyTheme(saved === "light" || saved === "dark" ? saved : (root.getAttribute("data-theme") || "dark"), false);
-      } catch (_) {
-        applyTheme(root.getAttribute("data-theme") || "dark", false);
-      }
+<section class="band h21">
+  <span class="hour">21:45</span>
+  <div class="three">
+    <div><h2>Read the diff.</h2><p>Stage, commit, branch, stash and push from the Git panel. New worktrees open where you need them.</p></div>
+    <div><h2>Find the file.</h2><p>Fuzzy search that respects <code>.gitignore</code>, with highlighted previews and images inline.</p></div>
+    <div><h2>Remember the command.</h2><p>History by project, suggested as you type in Bash, Zsh and Fish. Start with a space and it’s never recorded.</p></div>
+  </div>
+</section>
 
-      themeToggle.addEventListener("click", () => {
-        applyTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
-      });
+<section class="band h22">
+  <div class="row">
+    <div class="say">
+      <span class="hour">22:50</span>
+      <h2>An agent asks. You have sixty seconds.</h2>
+      <p>Agents can ask Vesper to open a tab, show a diff or create a worktree. Each request waits for your approval, one at a time, and lapses after a minute without it.</p>
+    </div>
+    <div class="secs" id="secs" role="img" aria-label="Sixty squares, one for each second of the approval window"></div>
+  </div>
+</section>
 
-      /* ---------- Hemoglobin EKG Telemetry Canvas ---------- */
-      const ekgCanvas = document.getElementById("ekgCanvas");
-      const pulseDot = document.getElementById("pulseDot");
-      const pulseReadout = document.getElementById("pulseReadout");
-      const ekgButtons = Array.from(document.querySelectorAll("[data-ekg]"));
-      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      let ekgMode = reducedMotion ? "pause" : "burst";
-      let ekgPhase = 0;
+<section class="band h23">
+  <div class="say">
+    <span class="hour">23:55</span>
+    <h2>Put it away for the night.</h2>
+    <p>This is the memory five terminals hold once they’re minimized. One square is 32 KiB.</p>
+  </div>
+  <div class="moons" id="moons">
+    <figure><canvas data-mib="209.11" aria-hidden="true"></canvas><figcaption><b>Rio</b>209.1 MiB</figcaption></figure>
+    <figure><canvas data-mib="115.48" aria-hidden="true"></canvas><figcaption><b>Windows Terminal</b>115.5 MiB</figcaption></figure>
+    <figure><canvas data-mib="106.58" aria-hidden="true"></canvas><figcaption><b>Alacritty</b>106.6 MiB</figcaption></figure>
+    <figure><canvas data-mib="94.60" aria-hidden="true"></canvas><figcaption><b>WezTerm</b>94.6 MiB</figcaption></figure>
+    <figure class="us"><canvas data-mib="2.76" data-star aria-hidden="true"></canvas><figcaption><b>Vesper</b>2.76 MiB</figcaption></figure>
+  </div>
+  <p class="small say">Working set of the main process, 6.5 seconds after minimizing, on one Windows 11 laptop. Count the WSL helpers too and it’s 54 MiB for Vesper, 170 for Windows Terminal. <a href="https://github.com/nethangabrielb/Vesper/blob/main/docs/BENCHMARKS.md">See every measurement</a></p>
+</section>
+</main>
 
-      function setEkgMode(mode) {
-        ekgMode = mode;
-        ekgButtons.forEach((b) => b.classList.toggle("is-active", b.dataset.ekg === mode));
-        pulseDot.classList.toggle("is-idle", mode === "idle");
-        if (mode === "burst") {
-          pulseReadout.textContent = "HEMOGLOBIN · 77.7 MiB/s ANSI · D3D12";
-        } else if (mode === "idle") {
-          pulseReadout.textContent = "IDLE · 0.0000% CPU · 0 Hz WAKEUPS";
-        } else {
-          pulseReadout.textContent = "TRACE PAUSED · 2.76 MiB MINIMIZED";
-        }
-        drawEkg();
-      }
+<footer class="band h00 end" id="install">
+  <div class="row">
+    <span class="hour" style="font-size:clamp(92px,12.4vw,200px)">Good<br>evening</span>
+    <div class="say">
+      <h2>Unzip it and run Vesper.exe.</h2>
+      <p>Or install it for your user, with shortcuts. It doesn’t need an administrator, an account or a browser engine, and it sends nothing home.</p>
+      <div class="cmd"><code id="cmd" tabindex="0">powershell -ExecutionPolicy Bypass -File .\install.ps1</code><button id="copy" type="button">Copy</button></div>
+      <a class="get" href="https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/Vesper-0.2.0-windows-x64-portable.zip">Download for Windows, 5.6 MiB</a>
+      <p class="small" style="margin-top:26px">Needs 64-bit Windows 11, or Windows 10 21H2 and later, with WSL2. The build isn’t signed yet, so SmartScreen may stop you the first time. <a href="https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/SHA256SUMS.txt">Check the SHA-256 sums</a> first.</p>
+    </div>
+  </div>
+  <div class="foot">
+    <span>Vesper 0.2.0, written in <a href="https://github.com/anomalyco/blood">Blood</a></span>
+    <a href="https://github.com/nethangabrielb/Vesper">GitHub</a>
+    <a href="https://github.com/nethangabrielb/Vesper/releases">Releases</a>
+    <a href="https://github.com/nethangabrielb/Vesper/blob/main/LICENSE">MIT License</a>
+  </div>
+</footer>
 
-      ekgButtons.forEach((btn) => btn.addEventListener("click", () => setEkgMode(btn.dataset.ekg)));
-      if (reducedMotion) setEkgMode("pause");
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const OPEN = 100.29, SHUT = 2.76, PER_MIB = 32; // 32 cells of 32 KiB each per MiB
 
-      function sampleWave(x) {
-        if (ekgMode === "idle") return 0;
-        const p = ((x % 96) + 96) % 96;
-        if (p < 42) return Math.sin(p * 0.15) * 0.04;
-        if (p < 46) return -0.22;
-        if (p < 50) return 0.95;
-        if (p < 54) return -0.45;
-        if (p < 62) return 0.24 * Math.sin(((p - 54) / 8) * Math.PI);
-        return 0;
-      }
+  // Fill exactly mib*32 cells, nearest first. star 0 = disc, 1 = four-point star.
+  function draw(cv, mib, star, cell, color, span) {
+    const n = Math.round(mib * PER_MIB), dpr = Math.max(1, Math.round(devicePixelRatio || 1));
+    const px = span * cell;
+    if (cv.width !== px * dpr) { cv.width = cv.height = px * dpr; cv.style.width = cv.style.height = px + 'px'; }
+    const g = cv.getContext('2d'), mid = (span - 1) / 2, cells = [];
+    const e = 2 - 1.4 * star;
+    for (let y = 0; y < span; y++) for (let x = 0; x < span; x++) {
+      const a = Math.abs(x - mid), b = Math.abs(y - mid);
+      cells.push([Math.pow(Math.pow(a, e) + Math.pow(b, e), 1 / e) + (a * a + b * b) * 1e-6, x, y]);
+    }
+    cells.sort((p, q) => p[0] - q[0]);
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.fillStyle = color;
+    const s = cell * dpr;
+    for (let i = 0; i < n && i < cells.length; i++) g.fillRect(cells[i][1] * s, cells[i][2] * s, s, s);
+  }
 
-      function drawEkg() {
-        if (!ekgCanvas) return;
-        const ctx = ekgCanvas.getContext("2d");
-        const w = ekgCanvas.width;
-        const h = ekgCanvas.height;
-        const mid = h / 2;
-        ctx.clearRect(0, 0, w, h);
+  // Sun and star
+  const sun = $('sun'), SPAN = 66;
+  const sunCell = () => innerWidth <= 820 ? 4 : Math.max(6, Math.min(11, Math.round(innerWidth * .39 / SPAN)));
+  const mix = (a, b, t) => Math.round(a + (b - a) * t);
+  let t = 0, raf = 0;
+  function paint() {
+    const mib = OPEN * Math.pow(SHUT / OPEN, t);
+    draw(sun, mib, Math.max(0, (t - .55) / .45), sunCell(),
+      `rgb(${mix(212,255,t)},${mix(20,74,t)},${mix(47,92,t)})`, SPAN);
+    $('mib').textContent = mib.toFixed(2) + ' MiB';
+  }
+  function go(to, wait, ms) {
+    cancelAnimationFrame(raf);
+    if (calm.matches) { t = to; return paint(); }
+    const from = t, start = performance.now() + wait;
+    raf = requestAnimationFrame(function step(now) {
+      const k = Math.min(1, Math.max(0, (now - start) / ms));
+      t = from + (to - from) * (k < .5 ? 4*k*k*k : 1 - Math.pow(-2*k + 2, 3) / 2);
+      paint();
+      if (k < 1) raf = requestAnimationFrame(step);
+    });
+  }
+  $('min').onclick = () => {
+    document.body.classList.remove('wake');
+    document.body.classList.add('is-night');
+    scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' });
+    go(1, 450, 1500);
+    setTimeout(() => $('restore').focus({ preventScroll: true }), calm.matches ? 0 : 2000);
+  };
+  $('restore').onclick = () => {
+    document.body.classList.add('wake');
+    document.body.classList.remove('is-night');
+    go(0, 0, 700);
+    $('min').focus({ preventScroll: true });
+  };
 
-        const isLight = root.getAttribute("data-theme") === "light";
-        const stroke = ekgMode === "idle"
-          ? (isLight ? "#127852" : "#82cca3")
-          : (isLight ? "#c81e3a" : "#f0525f");
+  // Everyone else's moons, same cell value
+  function moons() {
+    const cell = $('moons').clientWidth >= 1080 ? 3 : 2;
+    document.querySelectorAll('#moons canvas').forEach(cv => {
+      const mib = +cv.dataset.mib, star = 'star' in cv.dataset;
+      const span = star ? 24 : 2 * Math.ceil(Math.sqrt(mib * PER_MIB / Math.PI));
+      draw(cv, mib, star ? 1 : 0, cell, star ? '#ff4a5c' : '#6b4763', span);
+    });
+  }
+  paint(); moons();
+  let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { paint(); moons(); }, 80); });
 
-        ctx.strokeStyle = isLight ? "rgba(25,16,19,0.08)" : "rgba(242,232,233,0.08)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(0, mid);
-        ctx.lineTo(w, mid);
-        ctx.stroke();
+  // Start-up race, in real time
+  const race = $('race');
+  const run = () => { race.classList.remove('go'); void race.offsetWidth; race.classList.add('go'); };
+  $('again').onclick = run;
+  new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { run(); o.disconnect(); } }, { threshold: .6 }).observe(race);
 
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 2) {
-          const y = mid - sampleWave(x + ekgPhase) * (h * 0.42);
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-      }
+  // Sixty seconds, counted only while visible
+  const secs = $('secs'); secs.innerHTML = '<i></i>'.repeat(60);
+  let left = 60, tick;
+  new IntersectionObserver(e => {
+    clearInterval(tick);
+    if (e[0].isIntersecting && !calm.matches) tick = setInterval(() => {
+      left = left ? left - 1 : 60;
+      [...secs.children].forEach((c, i) => c.classList.toggle('out', i >= left));
+    }, 1000);
+  }).observe(secs);
 
-      function tickEkg() {
-        if (ekgMode !== "pause") {
-          ekgPhase += ekgMode === "burst" ? 1.8 : 0.6;
-          drawEkg();
-        }
-        requestAnimationFrame(tickEkg);
-      }
-      drawEkg();
-      requestAnimationFrame(tickEkg);
-
-      /* ---------- Native Studio Screenshot Switcher ---------- */
-      const slides = Array.from(document.querySelectorAll(".studio-slide"));
-      const slideTabs = Array.from(document.querySelectorAll(".studio-tab"));
-      const slideTag = document.getElementById("slideTag");
-      const slideCaption = document.getElementById("slideCaption");
-      const slideMeta = [
-        {
-          tag: "01 / HEART",
-          caption: "Real 2× D3D12 + DirectWrite ClearType frame with bundled JetBrains Mono, truecolor, curly underlines, Powerline, and Cortex agents sidebar."
-        },
-        {
-          tag: "02 / STUDIO",
-          caption: "Multi-tab workspaces and horizontal/vertical split panes with independent shells, zoom, and 150 ms warm window handoff."
-        },
-        {
-          tag: "03 / ARTERY",
-          caption: "Ctrl+Shift+P universal command palette opening in 33.8 ms p50 — filtering 93 commands, files, branches, history, and processes."
-        },
-        {
-          tag: "04 / MARROW",
-          caption: "Live Appearance, Text, Terminal, Behavior, and Shortcuts configuration backed by 0 Hz FindFirstChangeNotificationW TOML reload."
-        }
-      ];
-      let currentSlide = 0;
-
-      function setSlide(idx) {
-        currentSlide = (idx + slides.length) % slides.length;
-        slides.forEach((img, i) => img.classList.toggle("is-active", i === currentSlide));
-        slideTabs.forEach((tab, i) => {
-          const active = i === currentSlide;
-          tab.classList.toggle("is-active", active);
-          tab.setAttribute("aria-selected", String(active));
-        });
-        slideTag.textContent = slideMeta[currentSlide].tag;
-        slideCaption.textContent = slideMeta[currentSlide].caption;
-      }
-
-      slideTabs.forEach((tab) => tab.addEventListener("click", () => setSlide(Number(tab.dataset.slide))));
-      document.getElementById("prevSlide").addEventListener("click", () => setSlide(currentSlide - 1));
-      document.getElementById("nextSlide").addEventListener("click", () => setSlide(currentSlide + 1));
-
-      /* ---------- Interactive Benchmark Race ---------- */
-      const benchmarks = {
-        ansi: {
-          title: "50,000-Line 256-Color ANSI Throughput",
-          sub: "Live Ubuntu WSL2 shell streaming 4.44 MiB of styled SGR output",
-          dir: "HIGHER IS BETTER",
-          max: 80,
-          verdict: "<strong>#1 fastest tested:</strong> 77.7 MiB/s (57.1 ms) — beats Windows Terminal (71.4), WezTerm (61.6), Vesper 0.1.0 (58.2), Rio (5.0×), and conhost (9.7×).",
-          rows: [
-            { name: "Vesper 0.2.0", val: 77.69, text: "77.7 MiB/s", cls: "is-vesper", badge: "#1" },
-            { name: "Windows Terminal", val: 71.44, text: "71.4 MiB/s" },
-            { name: "WezTerm 20261223", val: 61.57, text: "61.6 MiB/s" },
-            { name: "Vesper 0.1.0", val: 58.20, text: "58.2 MiB/s", cls: "is-v010" },
-            { name: "Rio 0.6.1", val: 15.44, text: "15.4 MiB/s" },
-            { name: "conhost + wsl.exe", val: 8.04, text: "8.0 MiB/s" }
-          ]
-        },
-        minram: {
-          title: "Minimized Live Memory (After 6.5 s)",
-          sub: "Main terminal Working Set on an active Ubuntu WSL2 session",
-          dir: "LOWER IS BETTER",
-          max: 215,
-          verdict: "<strong>#1 by 34×–76×:</strong> ID3D12Device::Evict + working-set trim drops Vesper 0.2.0 to 2.76 MiB WS (1.98 MiB Private WS) with instant restore.",
-          rows: [
-            { name: "Vesper 0.2.0", val: 2.76, text: "2.76 MiB", cls: "is-vesper", badge: "#1" },
-            { name: "conhost + wsl.exe", val: 21.66, text: "21.7 MiB" },
-            { name: "WezTerm 20261223", val: 94.60, text: "94.6 MiB" },
-            { name: "Alacritty 0.17.0", val: 106.58, text: "106.6 MiB" },
-            { name: "Windows Terminal", val: 115.48, text: "115.5 MiB" },
-            { name: "Vesper 0.1.0", val: 160.44, text: "160.4 MiB", cls: "is-v010" },
-            { name: "Rio 0.6.1", val: 209.11, text: "209.1 MiB" }
-          ]
-        },
-        palette: {
-          title: "Command Palette Open Latency (Ctrl+Shift+P)",
-          sub: "Compositor-visible BitBlt median p50 (and p95) on live WSL2 shell",
-          dir: "LOWER IS BETTER",
-          max: 68,
-          verdict: "<strong>#1 fastest palette:</strong> 33.8 ms p50 / 56.1 ms p95 (21.5 ms min) — 1.87× faster median &amp; 3.28× faster p95 than Windows Terminal.",
-          rows: [
-            { name: "Vesper 0.2.0", val: 33.8, text: "33.8 ms p50", cls: "is-vesper", badge: "#1" },
-            { name: "Vesper 0.1.0", val: 34.8, text: "34.8 ms p50", cls: "is-v010" },
-            { name: "WezTerm 20261223", val: 40.7, text: "40.7 ms p50" },
-            { name: "Windows Terminal", val: 63.0, text: "63.0 ms p50" }
-          ]
-        },
-        startup: {
-          title: "Cold WSL2 Startup Latency (Median p50)",
-          sub: "Launch to visible interactive Ubuntu shell (n=5; Vesper uses 163 KiB pso_v1.cache)",
-          dir: "LOWER IS BETTER",
-          max: 1240,
-          verdict: "<strong>2.0× faster than Windows Terminal</strong> (513 vs 1,032 ms), 1.57× faster than WezTerm, 2.35× faster than Rio — plus 150.3 ms warm second windows.",
-          rows: [
-            { name: "Alacritty (1-pane)", val: 383.0, text: "383.0 ms" },
-            { name: "Vesper 0.2.0", val: 513.0, text: "513.0 ms", cls: "is-vesper", badge: "2.0× WT" },
-            { name: "WezTerm 20261223", val: 803.4, text: "803.4 ms" },
-            { name: "Windows Terminal", val: 1032.0, text: "1,032.0 ms" },
-            { name: "Vesper 0.1.0", val: 1087.4, text: "1,087.4 ms", cls: "is-v010" },
-            { name: "Rio 0.6.1", val: 1206.6, text: "1,206.6 ms" }
-          ]
-        },
-        idleram: {
-          title: "Idle Resident Private Working Set (Main Process)",
-          sub: "True unshared application RAM on an active idle Ubuntu WSL2 shell",
-          dir: "LOWER IS BETTER",
-          max: 135,
-          verdict: "<strong>Lightest cross-platform GPU terminal tested:</strong> 34.9 MiB Private WS beats WezTerm (38.4), Alacritty (45.2), Vesper 0.1.0 (84.4), and Rio (129.9 MiB) while shipping 12 workspace tools.",
-          rows: [
-            { name: "Windows Terminal", val: 28.10, text: "28.1 MiB" },
-            { name: "Vesper 0.2.0", val: 34.94, text: "34.9 MiB", cls: "is-vesper", badge: "−58.6%" },
-            { name: "WezTerm 20261223", val: 38.35, text: "38.4 MiB" },
-            { name: "Alacritty 0.17.0", val: 45.21, text: "45.2 MiB" },
-            { name: "Vesper 0.1.0", val: 84.35, text: "84.4 MiB", cls: "is-v010" },
-            { name: "Rio 0.6.1", val: 129.89, text: "129.9 MiB" }
-          ]
-        },
-        disk: {
-          title: "Complete Unpacked Runtime Footprint",
-          sub: "Full installed payload on disk (Vesper includes 5 native binaries + 4 JetBrains Mono TTFs)",
-          dir: "LOWER IS BETTER",
-          max: 196,
-          verdict: "<strong>16.8× smaller than WezTerm</strong> (11.4 vs 191.9 MiB) and 2.1× smaller than Rio (24.1 MiB) — compressing to a 5.62 MiB portable ZIP.",
-          rows: [
-            { name: "Alacritty (1-pane)", val: 5.7, text: "5.7 MiB" },
-            { name: "Vesper 0.2.0", val: 11.4, text: "11.4 MiB", cls: "is-vesper", badge: "5.6 ZIP" },
-            { name: "Rio 0.6.1", val: 24.1, text: "24.1 MiB" },
-            { name: "WezTerm 20261223", val: 191.9, text: "191.9 MiB" }
-          ]
-        }
-      };
-
-      const benchTabs = Array.from(document.querySelectorAll(".bench-tab"));
-      const raceList = document.getElementById("raceList");
-      const benchTitle = document.getElementById("benchTitle");
-      const benchSub = document.getElementById("benchSub");
-      const benchDir = document.getElementById("benchDir");
-      const benchVerdict = document.getElementById("benchVerdict");
-
-      function renderBench(key) {
-        const b = benchmarks[key];
-        if (!b) return;
-        benchTabs.forEach((t) => {
-          const active = t.dataset.bench === key;
-          t.classList.toggle("is-active", active);
-          t.setAttribute("aria-selected", String(active));
-        });
-        benchTitle.textContent = b.title;
-        benchSub.textContent = b.sub;
-        benchDir.textContent = b.dir;
-        benchVerdict.innerHTML = b.verdict;
-
-        raceList.innerHTML = b.rows.map((r) => {
-          const pct = Math.max(2.5, Math.min(100, (r.val / b.max) * 100));
-          return `
-            <div class="race-row ${r.cls || ""}">
-              <div class="race-name">
-                <span>${r.name}</span>
-                ${r.badge ? `<span class="race-tag">${r.badge}</span>` : ""}
-              </div>
-              <div class="race-track"><div class="race-fill" data-pct="${pct.toFixed(1)}"></div></div>
-              <div class="race-val">${r.text}</div>
-            </div>
-          `;
-        }).join("");
-
-        requestAnimationFrame(() => {
-          raceList.querySelectorAll(".race-fill").forEach((el) => {
-            el.style.width = el.dataset.pct + "%";
-          });
-        });
-      }
-
-      benchTabs.forEach((t) => t.addEventListener("click", () => renderBench(t.dataset.bench)));
-      renderBench("ansi");
-
-      /* ---------- Interactive Architecture Node Inspector ---------- */
-      const archData = {
-        heart: { plane: "win", badge: "Heart · D3D12 + DirectWrite", text: "Unified dynamic 512→2048 R8G8B8A8 glyph atlas with A→R SRV swizzle, 256 KiB upload strip, on-disk <code>pso_v1.cache</code>, <code>Present1</code> dirty rects, and automatic 5 s GPU residency eviction down to 2.76 MiB." },
-        plasma: { plane: "win", badge: "Plasma · Crimson Studio", text: "Bundled static JetBrains Mono (<code>SIL OFL 1.1</code>) loaded privately into DirectWrite with true italics and ligatures, 12+ dark/light themes, optional Glass/Mica translucency, and live HLSL shader reload." },
-        studio: { plane: "win", badge: "Studio · Workspaces", text: "Multi-window, multi-tab, and split-pane layout engine with Studio, Focus, Zen, Void, and Quick Terminal modes, clickable <code>OSC 8</code> links, scrollback search, and optional <code>tmux</code> persistence." },
-        artery: { plane: "win", badge: "Artery · 33.8 ms p50", text: "Zero-stall <code>Ctrl+Shift+P</code> fuzzy command palette with cached workspace indexing and one-shot <code>DXGI_PRESENT_ALLOW_TEARING</code> frame submission." },
-        marrow: { plane: "win", badge: "Marrow · 0 Hz Reload", text: "Interactive 5-tab visual settings backed by TOML configuration watched via native Win32 <code>FindFirstChangeNotificationW</code> (zero polling wakeups)." },
-        stasis: { plane: "win", badge: "Stasis · Recovery", text: "Atomic multi-tab and split-pane persistence with direct zero-throwaway workspace recovery on launch." },
-        relay: { plane: "win", badge: "vesper-relay.exe · MCP", text: "Optional stdio MCP server exposing 6 workspace tools — every single call demands explicit human approval inside Vesper within 60 seconds." },
-        pipe: { plane: "bridge", badge: "Win32 Overlapped Pipes", text: "Purely event-driven <code>WaitForMultipleObjects</code> I/O delivering 0.0000% idle CPU and zero polling timers across idle tabs." },
-        pty: { plane: "bridge", badge: "vesper-pty · Direct PTY", text: "Coalesced 64 KiB framing with optimistic immediate writes (4 syscalls/keystroke), Linux <code>pidfd_open</code> reaping, and <code>exec</code> shell handoff eliminating idle wrapper shells." },
-        mux: { plane: "bridge", badge: "vesper-pty --mux", text: "Three-lane priority multiplexer separating urgent interactive keystrokes from background tab output and high-volume ANSI bursts." },
-        ipc: { plane: "bridge", badge: "Single-Instance IPC", text: "Named-pipe warm window handoff (0.35 ms pipe send / 36.6 ms wake / 150.3 ms full second window) — bypass any time with <code>--isolated</code>." },
-        cortex: { plane: "wsl", badge: "Cortex · 8 Harnesses", text: "First-class discovery, launch, and protocol fidelity for <code>omp</code>, <code>pi</code>, <code>opencode</code>, <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>gemini</code>, and <code>aider</code>." },
-        vein: { plane: "wsl", badge: "Vein · File Explorer", text: "<code>.gitignore</code>-aware fuzzy file index via <code>git ls-files -z</code>, O(1) Git status badges, confirmation-gated edits, symlink refusal, and syntax/PNG previews." },
-        clot: { plane: "wsl", badge: "Clot · Interactive Git", text: "Full local &amp; remote Git workflows — status, diffs, staging, commits, branches, auto-<code>cd</code> worktrees, stash, log, conflicts, and <code>fsmonitor</code> support." },
-        echo: { plane: "wsl", badge: "Echo · 0.32 ms/prompt", text: "Zero-subprocess Bash, Zsh, and Fish history + per-project inline suggestions locked to <code>0700</code>/<code>0600</code> permissions (153× faster than 0.1.0)." },
-        pulse: { plane: "wsl", badge: "Pulse · /proc + Host", text: "Native zero-subprocess Linux <code>/proc</code> overview, foreground pane CPU &amp; RSS isolation, cached-delta Windows host stats, and gated process kill." }
-      };
-
-      const nodeButtons = Array.from(document.querySelectorAll(".node-chip"));
-      const planes = Array.from(document.querySelectorAll(".plane"));
-      const archText = document.getElementById("archText");
-      const archBadge = document.getElementById("archBadge");
-
-      nodeButtons.forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const item = archData[btn.dataset.node];
-          if (!item) return;
-          nodeButtons.forEach((n) => n.classList.toggle("is-active", n === btn));
-          planes.forEach((p) => p.classList.toggle("is-focus", p.dataset.plane === item.plane));
-          archText.innerHTML = item.text;
-          archBadge.textContent = item.badge;
-        });
-      });
-
-      /* ---------- Cortex Harness Switcher ---------- */
-      const agents = {
-        omp: { title: "omp · Oh My Pi", badge: "DEC 2026 + High-Throughput", desc: "Streams rapid Markdown, diffs, and synchronized TUI updates through DEC 2026 frame batching and 77.7 MiB/s 256-color ANSI throughput without tearing or stalled input." },
-        pi: { title: "pi · Pi Coding Agent", badge: "Single-Pane Alt+Arrow Safe", desc: "Context-aware Alt+Arrow and Ctrl+J / Shift+Enter forwarding keeps editing chords intact on single-pane tabs while preserving split-pane navigation when split." },
-        opencode: { title: "opencode · OpenCode TUI", badge: "Alt-Screen + SGR Mouse", desc: "Lazy alt-screen allocation, crisp SGR mouse reporting, truecolor palette fidelity, and bounded 2 ms background-tab VT budgets keep parallel OpenCode sessions smooth." },
-        claude: { title: "claude · Claude Code", badge: "Session Resume Built-In", desc: "Direct Cortex launcher plus native conversation resume picker, bit-exact 256 KiB bracketed paste, CSI-u multiline Shift+Enter, and OSC 7501 attention states." },
-        codex: { title: "codex · OpenAI Codex CLI", badge: "Session Resume Built-In", desc: "Built-in launch and resume workflows alongside approval-gated MCP workspace tools (open_tab, git_diff, create_worktree, navigate_file) when explicitly enabled." },
-        agy: { title: "agy · Antigravity CLI", badge: "Native Cortex Launcher", desc: "Full OSC 7501 activity state integration, clickable OSC 8 &amp; file:line paths, and instant OSC 133;D mode cleanup when exiting back to your interactive shell." },
-        gemini: { title: "gemini · Gemini CLI", badge: "Unicode + Wide Glyphs", desc: "Clean CJK, emoji, box-drawing, and Braille progress rendering via DirectWrite + procedural cell art with zero frame jitter during long streaming tool runs." },
-        aider: { title: "aider · Aider", badge: "Git Worktrees + Clot Ready", desc: "Pairs seamlessly with Clot interactive Git diffs/worktrees, Echo privacy-preserving history, and readline-safe keyboard forwarding." }
-      };
-
-      const harnessBtns = Array.from(document.querySelectorAll(".harness-btn"));
-      const agentTitle = document.getElementById("agentTitle");
-      const agentBadge = document.getElementById("agentBadge");
-      const agentDesc = document.getElementById("agentDesc");
-
-      harnessBtns.forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const a = agents[btn.dataset.agent];
-          if (!a) return;
-          harnessBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
-          agentTitle.textContent = a.title;
-          agentBadge.textContent = a.badge;
-          agentDesc.textContent = a.desc;
-        });
-      });
-
-      /* ---------- Install Code Tabs & Copy ---------- */
-      const snippets = {
-        quick: {
-          raw: `# 1. Download Vesper-0.2.0-windows-x64-portable.zip from Releases\n# 2. Extract and run Vesper.exe directly, or install per-user:\npowershell -ExecutionPolicy Bypass -File .\\install.ps1\n\n# Uninstall later (keeps config unless -PurgeConfig is passed):\n$u = "$env:LOCALAPPDATA\\Programs\\Vesper\\uninstall.ps1"\npowershell -ExecutionPolicy Bypass -File $u`,
-          html: `<span class="tok-c"># 1. Download Vesper-0.2.0-windows-x64-portable.zip from Releases</span>\n<span class="tok-c"># 2. Extract and run Vesper.exe directly, or install per-user:</span>\n<span class="tok-k">powershell</span> <span class="tok-f">-ExecutionPolicy</span> Bypass <span class="tok-f">-File</span> <span class="tok-s">.\\install.ps1</span>\n\n<span class="tok-c"># Uninstall later (keeps config unless -PurgeConfig is passed):</span>\n<span class="tok-f">$u</span> = <span class="tok-s">"$env:LOCALAPPDATA\\Programs\\Vesper\\uninstall.ps1"</span>\n<span class="tok-k">powershell</span> <span class="tok-f">-ExecutionPolicy</span> Bypass <span class="tok-f">-File</span> <span class="tok-f">$u</span>`
-        },
-        verify: {
-          raw: `# Verify the portable archive against SHA256SUMS.txt before extracting:\nGet-FileHash .\\Vesper-0.2.0-windows-x64-portable.zip -Algorithm SHA256\n\n# Expected SHA-256 (v0.2.0):\n# C4853E67D35B0B53E65911328EEC65E1E1E25F5AD86C69BA352ACD051771BFC7`,
-          html: `<span class="tok-c"># Verify the portable archive against SHA256SUMS.txt before extracting:</span>\n<span class="tok-k">Get-FileHash</span> <span class="tok-s">.\\Vesper-0.2.0-windows-x64-portable.zip</span> <span class="tok-f">-Algorithm</span> SHA256\n\n<span class="tok-c"># Expected SHA-256 (v0.2.0):</span>\n<span class="tok-s"># C4853E67D35B0B53E65911328EEC65E1E1E25F5AD86C69BA352ACD051771BFC7</span>`
-        },
-        source: {
-          raw: `# Requires Blood 0.0.27 on Windows + WSL2 (Ubuntu), MSVC Build Tools & clang:\ngit clone https://github.com/nethangabrielb/Vesper.git\ncd Vesper\n.\\build.ps1 \`\n  -WindowsBlood C:\\path\\to\\blood-0.0.27\\bin\\blood.exe \`\n  -LinuxBlood /path/to/blood-0.0.27/blood \`\n  -Distro Ubuntu \`\n  -OutputDir .\\out\\Vesper-0.2.0`,
-          html: `<span class="tok-c"># Requires Blood 0.0.27 on Windows + WSL2 (Ubuntu), MSVC Build Tools &amp; clang:</span>\n<span class="tok-k">git</span> clone <span class="tok-s">https://github.com/nethangabrielb/Vesper.git</span>\n<span class="tok-k">cd</span> Vesper\n<span class="tok-k">.\\build.ps1</span> \`\n  <span class="tok-f">-WindowsBlood</span> <span class="tok-s">C:\\path\\to\\blood-0.0.27\\bin\\blood.exe</span> \`\n  <span class="tok-f">-LinuxBlood</span> <span class="tok-s">/path/to/blood-0.0.27/blood</span> \`\n  <span class="tok-f">-Distro</span> Ubuntu \`\n  <span class="tok-f">-OutputDir</span> <span class="tok-s">.\\out\\Vesper-0.2.0</span>`
-        }
-      };
-
-      const codeTabs = Array.from(document.querySelectorAll(".code-tab"));
-      const codeSnippet = document.getElementById("codeSnippet");
-      const copySnippetBtn = document.getElementById("copySnippetBtn");
-      let activeSnippet = "quick";
-
-      function setSnippet(key) {
-        activeSnippet = key;
-        codeTabs.forEach((t) => t.classList.toggle("is-active", t.dataset.snippet === key));
-        codeSnippet.innerHTML = snippets[key].html;
-      }
-
-      codeTabs.forEach((t) => t.addEventListener("click", () => setSnippet(t.dataset.snippet)));
-      setSnippet("quick");
-
-      function copyText(text, btn, idleLabel) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(() => {
-            btn.textContent = "Copied";
-            btn.classList.add("is-copied");
-            setTimeout(() => {
-              btn.textContent = idleLabel;
-              btn.classList.remove("is-copied");
-            }, 1400);
-          });
-        }
-      }
-
-      copySnippetBtn.addEventListener("click", () => copyText(snippets[activeSnippet].raw, copySnippetBtn, "Copy"));
-
-      document.querySelectorAll(".sha-hash").forEach((btn) => {
-        const original = btn.textContent;
-        btn.addEventListener("click", () => copyText(btn.dataset.copy, btn, original));
-      });
-
-      /* ---------- Interactive Artery Command Palette (Ctrl+K) ---------- */
-      const backdrop = document.getElementById("paletteBackdrop");
-      const input = document.getElementById("paletteInput");
-      const listEl = document.getElementById("paletteList");
-      const countEl = document.getElementById("paletteCount");
-      let selectedIdx = 0;
-
-      const commands = [
-        { title: "Download Vesper 0.2.0 Portable ZIP (5.62 MiB)", meta: "Release", run: () => { window.location.href = "https://github.com/nethangabrielb/Vesper/releases/download/v0.2.0/Vesper-0.2.0-windows-x64-portable.zip"; } },
-        { title: "Jump to Measured Benchmarks", meta: "Section", run: () => { location.hash = "#benchmarks"; } },
-        { title: "Benchmark: 50K-Line ANSI Throughput (77.7 MiB/s #1)", meta: "Bench", run: () => { location.hash = "#benchmarks"; renderBench("ansi"); } },
-        { title: "Benchmark: Minimized Live RAM (2.76 MiB #1)", meta: "Bench", run: () => { location.hash = "#benchmarks"; renderBench("minram"); } },
-        { title: "Benchmark: Command Palette Latency (33.8 ms #1)", meta: "Bench", run: () => { location.hash = "#benchmarks"; renderBench("palette"); } },
-        { title: "Benchmark: Cold WSL2 Startup (513 ms · 2.0× WT)", meta: "Bench", run: () => { location.hash = "#benchmarks"; renderBench("startup"); } },
-        { title: "Jump to 12 Native Subsystems (Anatomy)", meta: "Section", run: () => { location.hash = "#anatomy"; } },
-        { title: "Jump to Cortex AI Coding Harnesses", meta: "Section", run: () => { location.hash = "#cortex"; } },
-        { title: "Jump to Install & SHA-256 Checksums", meta: "Section", run: () => { location.hash = "#install"; } },
-        { title: "View Screenshot: Heart Terminal (D3D12)", meta: "View 1", run: () => { location.hash = "#studioShowcase"; setSlide(0); } },
-        { title: "View Screenshot: Studio Split Panes", meta: "View 2", run: () => { location.hash = "#studioShowcase"; setSlide(1); } },
-        { title: "View Screenshot: Artery Command Palette", meta: "View 3", run: () => { location.hash = "#studioShowcase"; setSlide(2); } },
-        { title: "View Screenshot: Marrow Live Settings", meta: "View 4", run: () => { location.hash = "#studioShowcase"; setSlide(3); } },
-        { title: "Toggle Plasma Theme (Crimson Dark / Blood Light)", meta: "Theme", run: () => { applyTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark"); } },
-        { title: "Telemetry Trace: Toggle Idle 0% CPU Flatline", meta: "Pulse", run: () => { setEkgMode(ekgMode === "idle" ? "burst" : "idle"); } },
-        { title: "Open GitHub Repository (nethangabrielb/Vesper)", meta: "GitHub ↗", run: () => { window.open("https://github.com/nethangabrielb/Vesper", "_blank", "noopener"); } }
-      ];
-
-      let filtered = commands.slice();
-
-      function renderPalette() {
-        const q = input.value.trim().toLowerCase();
-        filtered = q
-          ? commands.filter((c) => (c.title + " " + c.meta).toLowerCase().includes(q))
-          : commands.slice();
-        if (selectedIdx >= filtered.length) selectedIdx = Math.max(0, filtered.length - 1);
-        countEl.textContent = `${filtered.length} command${filtered.length === 1 ? "" : "s"}`;
-        listEl.innerHTML = filtered.length
-          ? filtered.map((c, i) => `
-              <button class="palette-item ${i === selectedIdx ? "is-selected" : ""}" data-pidx="${i}" type="button" role="option" aria-selected="${i === selectedIdx}">
-                <span>${c.title}</span>
-                <span class="palette-item-meta">${c.meta}</span>
-              </button>
-            `).join("")
-          : `<div class="palette-item" style="color:var(--ink-muted)">No matching commands</div>`;
-
-        listEl.querySelectorAll("[data-pidx]").forEach((el) => {
-          el.addEventListener("click", () => runPaletteItem(Number(el.dataset.pidx)));
-        });
-      }
-
-      function openPalette() {
-        backdrop.classList.add("is-open");
-        input.value = "";
-        selectedIdx = 0;
-        renderPalette();
-        setTimeout(() => input.focus(), 10);
-      }
-
-      function closePalette() {
-        backdrop.classList.remove("is-open");
-      }
-
-      function runPaletteItem(idx) {
-        const item = filtered[idx];
-        closePalette();
-        if (item) item.run();
-      }
-
-      document.getElementById("openPaletteBtn").addEventListener("click", openPalette);
-      document.getElementById("closePaletteBtn").addEventListener("click", closePalette);
-      backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closePalette(); });
-      input.addEventListener("input", () => { selectedIdx = 0; renderPalette(); });
-
-      document.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-          e.preventDefault();
-          backdrop.classList.contains("is-open") ? closePalette() : openPalette();
-          return;
-        }
-        if (backdrop.classList.contains("is-open")) {
-          if (e.key === "Escape") { e.preventDefault(); closePalette(); }
-          else if (e.key === "ArrowDown") { e.preventDefault(); selectedIdx = (selectedIdx + 1) % Math.max(1, filtered.length); renderPalette(); }
-          else if (e.key === "ArrowUp") { e.preventDefault(); selectedIdx = (selectedIdx - 1 + Math.max(1, filtered.length)) % Math.max(1, filtered.length); renderPalette(); }
-          else if (e.key === "Enter") { e.preventDefault(); runPaletteItem(selectedIdx); }
-          return;
-        }
-        if (document.activeElement && ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
-        if (e.key >= "1" && e.key <= "4") setSlide(Number(e.key) - 1);
-      });
-    })();
-  </script>
+  $('copy').onclick = async () => {
+    try { await navigator.clipboard.writeText($('cmd').textContent); $('copy').textContent = 'Copied'; }
+    catch { getSelection().selectAllChildren($('cmd')); $('copy').textContent = 'Press Ctrl+C'; }
+    setTimeout(() => $('copy').textContent = 'Copy', 1800);
+  };
+})();
+</script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # Vesper 0.2.0 — Benchmarks & Competitor Comparison
 
-This document records the measured performance of **Vesper 0.2.0 (Project Hemoglobin)** against **Vesper 0.1.0**, **Windows Terminal + WSL2**, **legacy `conhost.exe` + `wsl.exe`**, and cross-ecosystem terminal emulators.
+This document records the measured performance of **Vesper 0.2.0** against **Windows Terminal + WSL2**, **legacy `conhost.exe` + `wsl.exe`**, and cross-ecosystem terminal emulators.
 
 ---
 
@@ -21,38 +21,38 @@ This document records the measured performance of **Vesper 0.2.0 (Project Hemogl
 
 ---
 
-## 2. Live Head-to-Head on Windows 11 + WSL2 Ubuntu (7 Terminals)
+## 2. Live Head-to-Head on Windows 11 + WSL2 Ubuntu (6 Terminals)
 
-All seven hosts were launched into a live interactive Ubuntu `bash` session on this exact same machine (`bench_vs_wsl2.py`, `bench_v020_final.py`, `bench_competitors.py`). Temporary portable competitor binaries (`Alacritty v0.17.0`, `WezTerm 20261223-231546-5bd1a6af` nightly, `Rio v0.6.1`) were tested with empty default configs and removed immediately after benchmarking. *(Note: WezTerm's `20240203` stable release exited with `0xC0000409` on Windows 11 Build 26300, so WezTerm's `20261223` Windows nightly build was benchmarked instead.)*
+All six hosts were launched into a live interactive Ubuntu `bash` session on this exact same machine (`bench_vs_wsl2.py`, `bench_v020_final.py`, `bench_competitors.py`). Temporary portable competitor binaries (`Alacritty v0.17.0`, `WezTerm 20261223-231546-5bd1a6af` nightly, `Rio v0.6.1`) were tested with empty default configs and removed immediately after benchmarking. *(Note: WezTerm's `20240203` stable release exited with `0xC0000409` on Windows 11 Build 26300, so WezTerm's `20261223` Windows nightly build was benchmarked instead.)*
 
 ### 2.1 Startup, Memory, Minimized Footprint & Idle CPU
 
-| Metric | **Vesper 0.2.0** | Vesper 0.1.0 | **Windows Terminal** | **Alacritty `v0.17.0`** | **WezTerm `20261223`** | **Rio `v0.6.1`** | Legacy `conhost` |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Disk Footprint (Runtime / ZIP) | **`11.39` / `5.62 MiB`** | `9.32` / `4.60 MiB` | OS built-in | `5.72 MiB` exe | `191.87` / `67.45 MiB` | `24.07` / `11.98 MiB` | OS built-in |
-| Cold Uncloaked `min / p50 / max` (`n=5`) | **`497.6 / 513.0 / 526.6 ms`** | `985.8 / 1,087.4 / 1,464.8 ms` | `938.5 / 1,032.0 / 1,236.3 ms` | **`362.6 / 383.0 / 398.5 ms`** | `695.6 / 803.4 / 897.6 ms` | `1,158.3 / 1,206.6 / 1,263.7 ms` | *(delegated)* |
-| First-Ever Uncached Launch | `884.9 ms` | — | — | `936.5 ms` | `1,154.1 ms` | `1,198.9 ms` | — |
-| Warm 2nd Window (Single-Instance `n=3`) | **`133.6 / 150.3 / 158.3 ms`** | Cold only | *(new host)* | `alacritty msg` | Mux/daemon | Cold only | Cold only |
-| Idle Main — Total WS | `100.29 MiB` | `156.41 MiB` | `102.64 MiB` | `78.29 MiB` | `78.90 MiB` | `209.79 MiB` | `15.77 MiB` |
-| Idle Main — **Private WS** | **`34.94 MiB`** | `84.35 MiB` | `28.10 MiB` | `45.21 MiB` | `38.35 MiB` | `129.89 MiB` | `1.64 MiB` |
-| Idle Main — Shared WS | `65.32 MiB` | `72.02 MiB` | `74.50 MiB` | `33.04 MiB` | `40.52 MiB` | `79.86 MiB` | `14.10 MiB` |
-| Idle Main — Private Commit | `128.88 MiB` | `202.79 MiB` | `75.78 MiB` | `90.40 MiB` | `96.66 MiB` | `505.53 MiB` | `2.30 MiB` |
-| Idle Full Tree — Total WS | `151.52 MiB` | `207.58 MiB` | `157.54 MiB` | `133.47 MiB` | `134.23 MiB` | `261.83 MiB` | `59.69 MiB` |
-| Idle Full Tree — **Private WS** | **`41.51 MiB`** | `90.91 MiB` | `35.37 MiB` | `52.57 MiB` | `45.77 MiB` | `136.50 MiB` | `7.44 MiB` |
-| **Minimized (6.5 s) Main — WS / PrivWS** | **`2.76` / `1.98 MiB`** | `160.44` / `87.80 MiB` | `115.48` / `38.11 MiB` | `106.58` / `73.39 MiB` | `94.60` / `50.88 MiB` | `209.11` / `129.09 MiB` | `21.66` / `7.48 MiB` |
-| **Minimized (6.5 s) Tree — WS / PrivWS** | **`53.99` / `8.55 MiB`** | `211.61` / `94.36 MiB` | `170.48` / `45.46 MiB` | `161.91` / `80.94 MiB` | `150.04` / `58.38 MiB` | `261.27` / `135.81 MiB` | `65.41` / `13.15 MiB` |
-| Idle CPU (4 s window, 12 logical cores) | **`0.0000%`** | `0.0651%` | **`0.0000%`** | **`0.0000%`** | **`0.0000%`** | `0.0325%` | **`0.0000%`** |
+| Metric | **Vesper 0.2.0** | **Windows Terminal** | **Alacritty `v0.17.0`** | **WezTerm `20261223`** | **Rio `v0.6.1`** | Legacy `conhost` |
+|---|---:|---:|---:|---:|---:|---:|
+| Disk Footprint (Runtime / ZIP) | **`11.39` / `5.62 MiB`** | OS built-in | `5.72 MiB` exe | `191.87` / `67.45 MiB` | `24.07` / `11.98 MiB` | OS built-in |
+| Cold Uncloaked `min / p50 / max` (`n=5`) | **`497.6 / 513.0 / 526.6 ms`** | `938.5 / 1,032.0 / 1,236.3 ms` | **`362.6 / 383.0 / 398.5 ms`** | `695.6 / 803.4 / 897.6 ms` | `1,158.3 / 1,206.6 / 1,263.7 ms` | *(delegated)* |
+| First-Ever Uncached Launch | `884.9 ms` | — | `936.5 ms` | `1,154.1 ms` | `1,198.9 ms` | — |
+| Warm 2nd Window (Single-Instance `n=3`) | **`133.6 / 150.3 / 158.3 ms`** | *(new host)* | `alacritty msg` | Mux/daemon | Cold only | Cold only |
+| Idle Main — Total WS | `100.29 MiB` | `102.64 MiB` | `78.29 MiB` | `78.90 MiB` | `209.79 MiB` | `15.77 MiB` |
+| Idle Main — **Private WS** | **`34.94 MiB`** | `28.10 MiB` | `45.21 MiB` | `38.35 MiB` | `129.89 MiB` | `1.64 MiB` |
+| Idle Main — Shared WS | `65.32 MiB` | `74.50 MiB` | `33.04 MiB` | `40.52 MiB` | `79.86 MiB` | `14.10 MiB` |
+| Idle Main — Private Commit | `128.88 MiB` | `75.78 MiB` | `90.40 MiB` | `96.66 MiB` | `505.53 MiB` | `2.30 MiB` |
+| Idle Full Tree — Total WS | `151.52 MiB` | `157.54 MiB` | `133.47 MiB` | `134.23 MiB` | `261.83 MiB` | `59.69 MiB` |
+| Idle Full Tree — **Private WS** | **`41.51 MiB`** | `35.37 MiB` | `52.57 MiB` | `45.77 MiB` | `136.50 MiB` | `7.44 MiB` |
+| **Minimized (6.5 s) Main — WS / PrivWS** | **`2.76` / `1.98 MiB`** | `115.48` / `38.11 MiB` | `106.58` / `73.39 MiB` | `94.60` / `50.88 MiB` | `209.11` / `129.09 MiB` | `21.66` / `7.48 MiB` |
+| **Minimized (6.5 s) Tree — WS / PrivWS** | **`53.99` / `8.55 MiB`** | `170.48` / `45.46 MiB` | `161.91` / `80.94 MiB` | `150.04` / `58.38 MiB` | `261.27` / `135.81 MiB` | `65.41` / `13.15 MiB` |
+| Idle CPU (4 s window, 12 logical cores) | **`0.0000%`** | **`0.0000%`** | **`0.0000%`** | **`0.0000%`** | `0.0325%` | **`0.0000%`** |
 
 ### 2.2 Latency, Throughput & Shell Integration
 
-| Metric | **Vesper 0.2.0** | Vesper 0.1.0 | **Windows Terminal** | **Alacritty `v0.17.0`** | **WezTerm `20261223`** | **Rio `v0.6.1`** | Legacy `conhost` |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Desktop `BitBlt` Probe Cost (`probe_ms`) | `11.37 ms` | `15.09 ms` | `13.36 ms` | `7.25 ms` | `9.10 ms` | `7.48 ms` | `11.07 ms` |
-| Live Keystroke `min / p50 / p95` | **`17.0 / 26.2 / 36.5 ms`** | `38.9 / 53.9 / 66.3 ms` | `13.2 / 21.4 / 36.1 ms` | **`10.8 / 13.3 / 19.9 ms`** | `30.5 / 41.6 / 47.5 ms` | `15.0 / 28.3 / 34.3 ms` | `9.3 / 14.8 / 29.4 ms` |
-| Command Palette `Ctrl+Shift+P` `min / p50 / p95` | **`21.5 / 33.8 / 56.1 ms`** | `27.6 / 34.8 / 65.0 ms` | `41.7 / 63.0 / 184.3 ms` | N/A | `31.9 / 40.7 / 100.4 ms` | N/A | N/A |
-| 50,000-Line 256-Color ANSI (`4.43 MiB`) Wall Time | **`57.08 ms`** | `76.20 ms` | `62.07 ms` | *(not captured)* | `72.02 ms` | `287.30 ms` | `551.86 ms` |
-| 50,000-Line 256-Color ANSI Throughput | **`77.69 MiB/s`** | `58.20 MiB/s` | `71.44 MiB/s` | *(not captured)* | `61.57 MiB/s` | `15.44 MiB/s` | `8.04 MiB/s` |
-| Bash Prompt + Echo (`50` cmds, `HISTORY=1 SUGGEST=1`) | **`0.32 ms/prompt`** (`16 ms`) | `49.02 ms/prompt` (`2,451 ms`) | N/A | N/A | N/A | N/A | N/A |
+| Metric | **Vesper 0.2.0** | **Windows Terminal** | **Alacritty `v0.17.0`** | **WezTerm `20261223`** | **Rio `v0.6.1`** | Legacy `conhost` |
+|---|---:|---:|---:|---:|---:|---:|
+| Desktop `BitBlt` Probe Cost (`probe_ms`) | `11.37 ms` | `13.36 ms` | `7.25 ms` | `9.10 ms` | `7.48 ms` | `11.07 ms` |
+| Live Keystroke `min / p50 / p95` | **`17.0 / 26.2 / 36.5 ms`** | `13.2 / 21.4 / 36.1 ms` | **`10.8 / 13.3 / 19.9 ms`** | `30.5 / 41.6 / 47.5 ms` | `15.0 / 28.3 / 34.3 ms` | `9.3 / 14.8 / 29.4 ms` |
+| Command Palette `Ctrl+Shift+P` `min / p50 / p95` | **`21.5 / 33.8 / 56.1 ms`** | `41.7 / 63.0 / 184.3 ms` | N/A | `31.9 / 40.7 / 100.4 ms` | N/A | N/A |
+| 50,000-Line 256-Color ANSI (`4.43 MiB`) Wall Time | **`57.08 ms`** | `62.07 ms` | *(not captured)* | `72.02 ms` | `287.30 ms` | `551.86 ms` |
+| 50,000-Line 256-Color ANSI Throughput | **`77.69 MiB/s`** | `71.44 MiB/s` | *(not captured)* | `61.57 MiB/s` | `15.44 MiB/s` | `8.04 MiB/s` |
+| Bash Prompt + Echo (`50` cmds, `HISTORY=1 SUGGEST=1`) | **`0.32 ms/prompt`** (`16 ms`) | N/A | N/A | N/A | N/A | N/A |
 
 ### 2.3 Per-Process Breakdown (Idle Visible Live WSL2 Shell)
 
@@ -65,29 +65,29 @@ All seven hosts were launched into a live interactive Ubuntu `bash` session on t
 
 ---
 
-## 3. Controlled Engine Benchmarks: Vesper 0.1.0 → 0.2.0 (`bench/hemoglobin_bench.py`)
+## 3. Controlled Engine Benchmarks (`bench/hemoglobin_bench.py`)
 
 Measured across isolated `--demo` scenes (`n=5` runs) eliminating WSL/shell variance:
 
-| Scenario | `0.1.0` Baseline | `0.2.0` Release | Delta |
-|---|---:|---:|---:|
-| `Vesper.exe` Binary Size (`--opt 3 --lto thin`) | `7.24 MiB` | `7.71 MiB` | `+0.47 MiB` (`<15 MB` target) |
-| Complete Runtime Folder (incl. 4 JetBrains Mono TTFs) | `9.32 MiB` *(no fonts)* | `11.39 MiB` *(incl. `1.06 MiB` fonts)* | `+2.07 MiB` |
-| Portable ZIP Size | `4.60 MiB` *(no fonts)* | `5.61 MiB` *(incl. fonts)* | `+1.01 MiB` |
-| `hw_default_100x30` Total WS | `173.82 MiB` | **`118.08 MiB`** | **`-55.74 MiB` (`-32.1%`)** |
-| `hw_default_100x30` **Private WS** | `90.71 MiB` | **`43.06 MiB`** | **`-47.65 MiB` (`-52.5%`)** |
-| `hw_default_100x30` Private Commit | `216.46 MiB` | **`146.66 MiB`** | **`-69.80 MiB` (`-32.2%`)** |
-| `hw_default_100x30` GPU WC Upload Commit / WS | `31.79` / `24.27 MiB` | **`10.76` / `1.96 MiB`** | **`-66.2%` / `-91.9%`** |
-| `hw_large_180x50` Total WS / PrivWS / Commit | `203.84` / `95.29` / `243.97 MiB` | **`133.14` / `41.17` / `154.18 MiB`** | **`-70.70` / `-54.12` / `-89.79 MiB`** |
-| `hw_minimized_6s` Total WS / PrivWS | `174.36` / `90.70 MiB` | **`0.56` / `0.49 MiB`** | **`-173.80` / `-90.21 MiB` (`-99.7%`)** |
-| `warp_100x30` Total WS / PrivWS / Commit | `66.70` / `28.86` / `125.12 MiB` | **`58.69` / `25.61` / `55.22 MiB`** | **`-8.01` / `-3.25` / `-69.90 MiB`** |
-| Cold `windowed_hw` uncloaked `p50 / min` | `2,356.7 / 804.2 ms`* | **`684.7 / 661.4 ms`** | **`-1,672.0 / -142.8 ms`** |
-| Cold `windowed_hw` HWND ready `p50` | `103.4 ms` | **`51.8 ms`** | **`-50.0%`** |
-| Cold `windowed_warp` uncloaked `p50 / min` | `269.8 / 203.6 ms` | **`230.9 / 153.2 ms`** | **`-38.9 / -50.5 ms`** |
-| `headless_hw` `p50 / min` | `677.3 / 554.6 ms` | **`544.9 / 527.4 ms`** | **`-132.4 ms`** |
-| `headless_warp` `p50 / min` | `987.2 / 966.6 ms` | **`245.0 / 235.0 ms`** | **`4.03× faster`** |
-| DirectWrite ASCII text run (`smoke_win --warp`) | `855 µs` avg | **`513 µs` avg** | **`-40.0%`** |
-| `uiautomationcore.dll` loaded at startup | `true` | **`false`** | Lazy COM attach |
+| Scenario | Vesper `0.2.0` |
+|---|---:|
+| `Vesper.exe` Binary Size (`--opt 3 --lto thin`) | `7.71 MiB` |
+| Complete Runtime Folder (incl. 4 JetBrains Mono TTFs) | `11.39 MiB` *(incl. `1.06 MiB` fonts)* |
+| Portable ZIP Size | `5.61 MiB` *(incl. fonts)* |
+| `hw_default_100x30` Total WS | **`118.08 MiB`** |
+| `hw_default_100x30` **Private WS** | **`43.06 MiB`** |
+| `hw_default_100x30` Private Commit | **`146.66 MiB`** |
+| `hw_default_100x30` GPU WC Upload Commit / WS | **`10.76` / `1.96 MiB`** |
+| `hw_large_180x50` Total WS / PrivWS / Commit | **`133.14` / `41.17` / `154.18 MiB`** |
+| `hw_minimized_6s` Total WS / PrivWS | **`0.56` / `0.49 MiB`** |
+| `warp_100x30` Total WS / PrivWS / Commit | **`58.69` / `25.61` / `55.22 MiB`** |
+| Cold `windowed_hw` uncloaked `p50 / min` | **`684.7 / 661.4 ms`** |
+| Cold `windowed_hw` HWND ready `p50` | **`51.8 ms`** |
+| Cold `windowed_warp` uncloaked `p50 / min` | **`230.9 / 153.2 ms`** |
+| `headless_hw` `p50 / min` | **`544.9 / 527.4 ms`** |
+| `headless_warp` `p50 / min` | **`245.0 / 235.0 ms`** |
+| DirectWrite ASCII text run (`smoke_win --warp`) | **`513 µs` avg** |
+| `uiautomationcore.dll` loaded at startup | **`false`** |
 
 *\*Cold `windowed_hw` times on Optimus laptops include NVIDIA dGPU D3cold wake jitter when DXGI creates a swapchain (measured separately at `~1.1–1.6 s` even in a bare 30-line `D3D12`/`D3D11` SwapChain probe).*
 
@@ -118,7 +118,7 @@ Independent [Harness Lab](https://leonardcser.github.io/harness-lab/resources/) 
 | Agent Harness | Stack & TUI Model | Start RAM | 64-Turn RAM | Terminal (`tmux`) CPU | Vesper 0.2.0 Host Optimization |
 |---|---|---:|---:|---:|---|
 | **codex** | Rust + Ratatui (`insert_before`, DEC 2026, CSI-u) | 124 MiB | 387 MiB | 93 ms | DEC 2026 sync pre-scan + lazy alt-screen + CSI-u clean reset |
-| **pi** | Node/TS (`pi-tui` line-diff inline, DEC 2026) | 103 MiB | 194 MiB | **359 ms** | SIMD VT parser + L1 ASCII fast-path (`-40%` text CPU) + dirty-rect present |
+| **pi** | Node/TS (`pi-tui` line-diff inline, DEC 2026) | 103 MiB | 194 MiB | **359 ms** | SIMD VT parser + L1 ASCII fast-path + dirty-rect present |
 | **omp** | Bun/TS + Rust N-API (`packages/tui`) | 232 MiB | 600 MiB | 288 ms | Bounded `2 ms / 64 KiB` background-tab VT budget; zero background renders |
 | **Claude Code** | JS/TS forked Ink (alt-screen `NO_FLICKER`, DEC 2026, OSC 7501) | 187 MiB | 466 MiB | 16 ms | Native `OSC 7501` status/clear + SGR mouse + `Shift+Enter` |
 | **opencode** | Bun/SolidJS + Zig OpenTUI (alt-screen, DEC 2026, OSC 7501) | 331 MiB | 727 MiB | 179 ms | Retained chrome memoization + zero-copy alt-screen diffs |
@@ -137,7 +137,7 @@ python .\bench\hemoglobin_bench.py --exe .\out\Vesper-0.2.0\Vesper.exe --out .\b
 Compare two runs side by side:
 
 ```powershell
-python .\bench\hemoglobin_bench.py --exe .\out\Vesper-0.2.0\Vesper.exe --out .\bench_020.json --compare .\baseline_010.json
+python .\bench\hemoglobin_bench.py --exe .\out\Vesper-0.2.0\Vesper.exe --out .\after.json --compare .\before.json
 ```
 
 Simulate high-frequency AI agent output (DEC 2026 + Markdown/ANSI streaming + OSC 7501) inside a live WSL2 tab:

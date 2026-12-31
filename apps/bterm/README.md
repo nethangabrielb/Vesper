@@ -3,7 +3,7 @@
 Standalone interactive terminal application (`bterm.main`, `namespace bterm`) hosting
 [`pkg/ui/terminal`](../../pkg/ui/terminal/) in native `pkg/ui` windows with multi-window,
 multi-tab, and resizable split-pane layouts, TOML configuration with live hot-reload and
-Ghostty import, 42 built-in themes, custom monospace font family and metric tuning, native
+Ghostty import, 43 built-in themes, custom monospace font family and metric tuning, native
 glass/opacity support, command palette, tabbed settings modal, close confirmations, optional
 drop-down Quick Terminal with global hotkey, real monospace font measurement, clipboard
 copy/paste (with configurable terminal-initiated clipboard write policy), IME preedit/cursor updates, accessibility
@@ -46,7 +46,7 @@ blood build --dev bterm.main -o /tmp/bterm
 - `--cols <n>` / `--rows <n>` — Target column/row count (default `100`x`30`; interactive windows resize after font measurement)
 - `--screenshot <path>` — Render one headless 2x PNG and exit
 - `--headless-mode <m>` — Initial view for `--demo --screenshot`: `terminal`, `settings`, `palette`, or `splits`
-- `-V`, `--version` — Print version (`bterm 0.1.0`) and exit
+- `-V`, `--version` — Print version (`Vesper 0.2.0`) and exit
 - `-h`, `--help` — Print usage and exit
 
 ## Module map
@@ -55,7 +55,7 @@ blood build --dev bterm.main -o /tmp/bterm
 |---|---|---|
 | `args.blood` | `dm_` | Pure CLI parser, `VERSION`, `--auth-env` validator/resolver, and local-reveal/shell helpers |
 | `notif.blood` | `dm_` | Pure `OSC 9`/`777` normalization and chunked `OSC 99` notification reassembly buffer |
-| `themes.blood` | `bt_` | Pure 42-theme catalog and `light:`/`dark:` resolver |
+| `themes.blood` | `bt_` | Pure 43-theme catalog and `light:`/`dark:` resolver |
 | `layout.blood` | `ly_` | Pure arena-backed split-tree and tab workspace state machine keyed by stable IDs |
 | `config.blood` | `cfg_` | Pure TOML config parser, comment-preserving editor, renderer, and Ghostty importer |
 | `config_io.blood` | `cio_` | Filesystem persistence, atomic writes, change-polling reload, and Ghostty config discovery |
