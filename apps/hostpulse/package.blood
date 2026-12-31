@@ -1,0 +1,35 @@
+Package {
+    name: "hostpulse"
+    src: "."
+    entry: "hostpulse.main"
+    caps: [.Stdio, .Env]
+    ffi: Ffi {
+        symbols: [
+            "GetSystemTimes",
+            "Sleep",
+            "GlobalMemoryStatusEx",
+            "GetLogicalDrives",
+            "GetDriveTypeW",
+            "GetDiskFreeSpaceExW",
+            "GetIpStatistics",
+            "CreateToolhelp32Snapshot",
+            "Process32FirstW",
+            "Process32NextW",
+            "GetCurrentProcessId",
+            "OpenProcess",
+            "CloseHandle",
+            "K32GetProcessMemoryInfo",
+            "GetProcessTimes",
+            "QueryFullProcessImageNameW",
+            "GetWindowsDirectoryW",
+            "IsProcessCritical",
+            "OpenProcessToken",
+            "GetTokenInformation",
+            "IsWellKnownSid",
+            "EqualSid",
+            "TerminateProcess",
+            "WaitForSingleObject",
+        ]
+        windows: Link { libs: ["advapi32", "iphlpapi"] }
+    }
+}

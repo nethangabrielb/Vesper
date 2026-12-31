@@ -1,0 +1,18 @@
+namespace bterm
+
+
+priv fn vs_relay_enable(config_path: str, enabled: bool) needs { std.sys.Fs, std.sys.Random } {
+    relaywire.enable(config_path, enabled)
+}
+
+priv fn vs_relay_poll(config_path: str) -> Option<relaywire.VsRequest> needs { std.sys.Fs, std.sys.Clock } {
+    relaywire.poll(config_path)
+}
+
+priv fn vs_relay_pending(config_path: str, r: relaywire.VsRequest) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    relaywire.pending(config_path, r)
+}
+
+priv fn vs_relay_answer(config_path: str, r: relaywire.VsRequest, accepted: bool, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    relaywire.answer(config_path, r, accepted, text)
+}

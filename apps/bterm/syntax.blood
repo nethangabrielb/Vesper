@@ -1,0 +1,185 @@
+namespace bterm
+
+@derive(Copy, Eq)
+priv enum VsLanguage { Plain, Code, Hash, Dash, Json, Config, Markdown }
+
+@derive(Copy, Eq)
+priv enum VsToken { Text, Keyword, Name, Literal, Number, Comment, Heading }
+
+priv fn vs_language(path: str) -> VsLanguage {
+    let pb: [u8] = path
+    let n: u64 = pb.len()
+    let i: u64 = n
+    while i > 0u64 && pb[i - 1u64] != '.' && pb[i - 1u64] != '/' && pb[i - 1u64] != '\\' { i -= 1u64 }
+    if n - i > 12u64 { return .Plain }
+    let ext = std.text.ascii_lower_str(path[i..n].clone())
+    if ext == "dockerfile" || ext == "makefile" { return .Hash }
+    if i == 0u64 || pb[i - 1u64] != '.' { return .Plain }
+    match ext {
+        "blood" | "rs" | "go" | "c" | "cc" | "cpp" | "h" | "hpp" | "cs" | "java" | "kt" | "swift"
+        | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "zig" | "dart" | "php" | "css" => .Code,
+        "py" | "pyi" | "rb" | "sh" | "bash" | "zsh" | "fish" | "ps1" => .Hash,
+        "sql" | "lua" => .Dash,
+        "json" | "jsonl" | "jsonc" | "json5" => .Json,
+        "toml" | "yaml" | "yml" | "ini" | "cfg" | "env" | "properties" => .Config,
+        "md" | "mdx" | "markdown" => .Markdown,
+        _ => .Plain,
+    }
+}
+
+priv fn vs_token_ink(kind: VsToken, pal: ChPalette) -> ui.Color {
+    match kind {
+        .Keyword => ch_tone(pal, 0xDAB2FA, 0x754C97),
+        .Name => ch_tone(pal, 0x93BEF9, 0x405FA4),
+        .Literal => ch_tone(pal, 0xB1DBB9, 0x196432),
+        .Number => ch_tone(pal, 0xFFBF85, 0x814700),
+        .Comment => ch_muted(pal),
+        .Heading => ch_accent(pal, 1.0),
+        .Text => ch_ink(pal),
+    }
+}
+
+priv fn vs_word_token(word: str, call: bool) -> VsToken {
+    match word {
+        "true" | "false" | "null" | "nil" | "True" | "False" | "None" | "undefined" => .Number,
+        "pub" | "priv" | "fn" | "mut" | "move" | "let" | "namespace" | "match" | "needs" | "fails"
+        | "test" | "view" | "struct" | "enum" | "trait" | "impl" | "type" | "use" | "as" | "is"
+        | "var" | "const" | "static" | "return" | "if" | "else" | "elif" | "then" | "for" | "in"
+        | "while" | "loop" | "break" | "continue" | "do" | "done" | "end" | "case" | "switch" | "default"
+        | "def" | "func" | "function" | "class" | "interface" | "extends" | "new" | "public" | "private"
+        | "export" | "import" | "from" | "package" | "async" | "await" | "yield" | "try" | "catch" | "throw"
+        | "with" | "and" | "or" | "not" | "local" | "SELECT" | "FROM" | "WHERE" | "JOIN" | "AS" | "AND"
+        | "select" | "where" | "join" => .Keyword,
+        "str" | "bool" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64"
+        | "int" | "char" | "void" | "float" | "string" | "number" => .Name,
+        _ => if call || std.text.is_ascii_upper(word.byte(0)) { .Name } else { .Text },
+    }
+}
+
+priv fn vs_next_nonspace(bytes: [u8], start: u64) -> u64 {
+    let i = start
+    let n = bytes.len()
+    while i < n && std.text.is_ascii_space(bytes[i]) { i += 1u64 }
+    i
+}
+
+priv fn vs_data_key(bytes: [u8], end: u64) -> bool {
+    let i = vs_next_nonspace(bytes, end)
+    i < bytes.len() && (bytes[i] == ':' || bytes[i] == '=')
+}
+
+// Scan bytes via a single `[u8]` view (zero per-byte string-tag checks) and return boundaries
+// at ASCII delimiters or complete UTF-8 runs.
+priv fn vs_token(s: str, bytes: [u8], start: u64, lang: VsLanguage) -> (u64, VsToken) {
+    let n = bytes.len()
+    let b = bytes[start]
+    let i = start + 1u64
+    if std.text.is_ascii_space(b) { return (vs_next_nonspace(bytes, i), .Text) }
+    if lang == .Markdown {
+        if b == '#' && (start == 0u64 || s[0..start].trim().is_empty()) { return (n, .Heading) }
+        if b == '>' && start == 0u64 { return (n, .Comment) }
+        if b == '[' {
+            while i < n && bytes[i] != ']' { i += 1u64 }
+            if i < n { return (i + 1u64, .Name) }
+            return (n, .Text)
+        }
+        if b == '*' && i < n && bytes[i] == '*' {
+            i += 1u64
+            while i + 1u64 < n {
+                if bytes[i] == '*' && bytes[i + 1u64] == '*' { return (i + 2u64, .Keyword) }
+                i += 1u64
+            }
+            return (n, .Text)
+        }
+        if b != '`' {
+            while i < n && bytes[i] != '`' && bytes[i] != '[' && bytes[i] != '*' { i += 1u64 }
+            return (i, .Text)
+        }
+    }
+    if (lang == .Hash || lang == .Config) && b == '#' { return (n, .Comment) }
+    if lang == .Config && b == ';' { return (n, .Comment) }
+    if lang == .Dash && b == '-' && i < n && bytes[i] == '-' { return (n, .Comment) }
+    if lang == .Code || lang == .Json {
+        if b == '/' && i < n && bytes[i] == '/' { return (n, .Comment) }
+        if b == '/' && i < n && bytes[i] == '*' {
+            i += 1u64
+            while i + 1u64 < n {
+                if bytes[i] == '*' && bytes[i + 1u64] == '/' { return (i + 2u64, .Comment) }
+                i += 1u64
+            }
+            return (n, .Comment)
+        }
+    }
+    let data = lang == .Json || lang == .Config
+    if b == '"' || b == 39u8 || b == '`' {
+        while i < n {
+            let c = bytes[i]
+            i += 1u64
+            if c == b { break }
+            if c == '\\' && i < n { i += 1u64 }
+        }
+        if data && vs_data_key(bytes, i) { return (i, .Name) }
+        return (i, .Literal)
+    }
+    if std.text.is_ascii_digit(b) {
+        while i < n {
+            let c = bytes[i]
+            if !std.text.is_ascii_alnum(c) && c != '_' && !(c == '.' && i + 1u64 < n && std.text.is_ascii_digit(bytes[i + 1u64])) { break }
+            i += 1u64
+        }
+        return (i, .Number)
+    }
+    if std.text.is_ascii_alpha(b) || b == '_' || b >= 128u8 {
+        while i < n {
+            let c = bytes[i]
+            if !std.text.is_ascii_alnum(c) && c != '_' && c < 128u8 && !(data && c == '-') { break }
+            i += 1u64
+        }
+        let word = s[start..i]
+        if data {
+            if vs_data_key(bytes, i) { return (i, .Name) }
+            if word == "true" || word == "false" || word == "null" { return (i, .Number) }
+            return (i, .Text)
+        }
+        return (i, vs_word_token(word, i < n && bytes[i] == '('))
+    }
+    (i, .Text)
+}
+
+priv fn vs_runs(mut v: ui.View<BtMsg>, s: str, lang: VsLanguage, pal: ChPalette) {
+    let bytes: [u8] = s
+    let n: u64 = bytes.len()
+    let start = 0u64
+    let i = 0u64
+    let count = 0u64
+    let ink: VsToken = .Text
+    while i < n {
+        let (end, kind) = vs_token(s, bytes, i, lang)
+        let is_sp = std.text.is_ascii_space(bytes[i])
+        if kind != ink && i > start && !is_sp {
+            v.label_styled(s[start..i], ch_text_style(mut v, vs_token_ink(ink, pal), 12.0, ui.FACE_MONO))
+            start = i
+            count += 1u64
+            if count == 23u64 {
+                ink = .Text
+                break
+            }
+        }
+        if !is_sp { ink = kind }
+        i = end
+    }
+    v.label_styled(s[start..n], ch_text_style(mut v, vs_token_ink(ink, pal), 12.0, ui.FACE_MONO))
+}
+
+priv fn vs_syntax(mut v: ui.View<BtMsg>, line: str, path: str, width: f32, pal: ChPalette) {
+    let columns = (std.f32.max(1.0, width) / 7.1).to_u64()
+    let lang = vs_language(path)
+    let title = ch_truncate_utf8(line, columns)
+    if lang == .Plain || title.is_empty() {
+        v.text_box("label", title, .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MONO))
+        return
+    }
+    v.row("label", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 0.0 }) { mut v =>
+        vs_runs(mut v, title, lang, pal)
+    }
+}

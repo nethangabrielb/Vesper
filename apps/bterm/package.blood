@@ -1,0 +1,59 @@
+/// Standalone interactive terminal application (`bterm.main`, `namespace bterm`) hosting
+/// `pkg/ui/terminal` in a native `pkg/ui` window with `pkg/ui/desktop` link opening.
+Package {
+    name: "bterm"
+    version: "0.2.0"
+    src: "."
+    entry: "bterm.main"
+    windows: Windows {
+        icon: "assets/vesper.ico"
+        product: "Vesper"
+        description: "Vesper — Crimson workspace for WSL"
+        company: "Vesper"
+        copyright: "Copyright (c) 2026 Anomaly"
+    }
+    deps: [
+        Dep { name: "relaywire", caps: [.Fs, .Clock, .Random] }
+        Dep { name: "image" }
+        Dep { name: "ui.terminal", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "motion" }
+        Dep { name: "vt" }
+        Dep { name: "pty", allow_ffi: true }
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", caps: [.Fs] }
+        Dep { name: "log", caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "toml" }
+    ]
+    // No C sources of its own: FFI layers come from `pkg/ui/terminal`, `pkg/ui`, `pkg/ui/desktop`,
+    // `pkg/pty`, and `std.os.Libc`. `blood_ui_post_event` is bound via a `shareable` service in
+    // `main.blood` so the background PTY worker can wake `Window.poll` without sharing `WindowHost`.
+    // On Windows, `bterm` links as a GUI-subsystem binary (no stray console window), configures the
+    // unified titlebar hit-test cutouts via `blood_win_*`, and attaches to the parent console only
+    // for CLI output (`--help`, `--version`, parse/startup errors, and `--screenshot`).
+    ffi: Ffi {
+        symbols: [
+            "blood_ui_post_event",
+            "blood_win_hwnd_for_host",
+            "blood_win_set_titlebar",
+            "blood_win_prefer_opaque_hwnd",
+            "blood_win_is_minimized",
+            "blood_win_set_present_dirty_rect",
+            "blood_win_watch_dir",
+            "blood_win_take_dir_changed",
+            "blood_win_single_instance_try_send",
+            "blood_win_single_instance_listen",
+            "blood_win_single_instance_take",
+            "blood_win_single_instance_close",
+            "blood_win_set_low_latency_present",
+            "AttachConsole",
+            "GetStdHandle",
+            "SetStdHandle",
+        ]
+        windows: Link {
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

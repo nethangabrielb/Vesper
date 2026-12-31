@@ -1,0 +1,8 @@
+Package {
+    name: "bridge"
+    src: "."
+    entry: "bridge.main"
+    deps: [
+        Dep { name: "fuzzy" }
+    ]
+}

@@ -1,0 +1,13 @@
+namespace bridge
+
+priv struct VRow {
+    kind: str,
+    label: str,
+    detail: str,
+    action: str,
+    value: str,
+}
+
+priv fn row(mut rows: Vec<VRow>, kind: str, label: str, detail: str, action: str, value: str) {
+    rows.push(VRow { kind: kind.clone(), label: label.clone(), detail: detail.clone(), action: action.clone(), value: value.clone() })
+}

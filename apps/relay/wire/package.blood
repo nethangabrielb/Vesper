@@ -1,0 +1,5 @@
+Package {
+    name: "relaywire"
+    src: "."
+    caps: [.Fs, .Clock, .Random]
+}

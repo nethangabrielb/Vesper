@@ -1,0 +1,150 @@
+namespace bterm
+
+test "Hemoglobin Phase 1: Terminal allocates alt screen lazily and resets lazy on RIS" {
+    let t: vt.Terminal = vt.Terminal.new(24u64, 80u64)
+    assert !t.alt.is_materialized()
+    assert t.page_count() == 1u64
+    let base_bytes: u64 = t.allocated_cell_bytes()
+    assert base_bytes == vt.PAGE_CELL_BYTES
+
+    // Resizing while on primary keeps alt screen unmaterialized.
+    t.resize(40u64, 120u64)
+    assert !t.alt.is_materialized()
+    assert t.page_count() == 1u64
+    assert t.alt.rows == 40u64 && t.alt.cols == 120u64
+
+    // Entering alt screen materializes alt cleanly.
+    t.feed_str("\x1b[?1049hhello alt")
+    assert t.is_alt_screen()
+    assert t.alt.is_materialized()
+    assert t.page_count() == 2u64
+    assert t.row_text(0u64) == "hello alt"
+
+    // Leaving alt screen returns to primary; hard reset (RIS) frees alt back to lazy.
+    t.feed_str("\x1b[?1049l")
+    assert !t.is_alt_screen()
+    t.reset()
+    assert !t.alt.is_materialized()
+    assert t.page_count() == 1u64
+}
+
+test "Hemoglobin Phase 1: OSC 133;D and OSC 7501 clear reset leaked primary modes" {
+    let pane: ui.terminal.PaneState = ui.terminal.PaneState.new(24u64, 80u64, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+
+    // Simulate a crashed TUI/agent leaving Kitty keyboard flags, mouse tracking, and DEC 2026 sync.
+    pane.feed("\x1b[>5u\x1b[?1000h\x1b[?2026h", 100u64, mut actions)
+    assert !pane.term.kitty_flags().is_empty()
+    assert pane.term.modes().mouse_tracking is vt.MouseTracking.Normal
+    assert pane.term.modes().sync_output
+
+    // Shell emits OSC 133;D on command completion -> leaked modes reset cleanly.
+    actions.clear()
+    pane.feed("\x1b]133;D;137\x07", 200u64, mut actions)
+    assert pane.term.kitty_flags().is_empty()
+    assert pane.term.modes().mouse_tracking is vt.MouseTracking.None
+    assert !pane.term.modes().sync_output
+
+    // Repeat with OSC 7501;state=clear (agent exit return-to-shell).
+    pane.feed("\x1b[>1u\x1b[?1002h\x1b[?2026h", 300u64, mut actions)
+    assert !pane.term.kitty_flags().is_empty()
+    assert pane.term.modes().mouse_tracking is vt.MouseTracking.Button
+    assert pane.term.modes().sync_output
+
+    actions.clear()
+    pane.feed("\x1b]7501;state=clear\x07", 400u64, mut actions)
+    assert pane.term.kitty_flags().is_empty()
+    assert pane.term.modes().mouse_tracking is vt.MouseTracking.None
+    assert !pane.term.modes().sync_output
+
+    // Alt-screen apps are never disturbed by OSC 133;D / 7501;state=clear.
+    pane.feed("\x1b[?1049h\x1b[>1u\x1b[?1000h", 500u64, mut actions)
+    assert pane.term.is_alt_screen()
+    pane.feed("\x1b]133;D;0\x07\x1b]7501;state=clear\x07", 600u64, mut actions)
+    assert !pane.term.kitty_flags().is_empty()
+    assert pane.term.modes().mouse_tracking is vt.MouseTracking.Normal
+}
+
+test "Hemoglobin Phase 1: Alt+Arrow passes through on single-pane tabs and focuses on splits" {
+    let (ws, p0) = ly_workspace_new()
+    // HostEvent.mods bit layout: CMD=1, SHIFT=2, OPT/ALT=4, CTRL=8.
+    let alt_mod: u32 = 4u32
+    let ctrl_mod: u32 = 8u32
+    assert bt_should_passthrough_alt_arrow(.FocusLeft, alt_mod, .Other, ws)
+    assert bt_should_passthrough_alt_arrow(.FocusRight, alt_mod, .Other, ws)
+    assert bt_should_passthrough_alt_arrow(.FocusUp, alt_mod, .Other, ws)
+    assert bt_should_passthrough_alt_arrow(.FocusDown, alt_mod, .Other, ws)
+    // Non-Alt chords (e.g. Ctrl+Alt+Arrow) or non-focus actions are never bypassed.
+    assert !bt_should_passthrough_alt_arrow(.FocusLeft, alt_mod | ctrl_mod, .Other, ws)
+    assert !bt_should_passthrough_alt_arrow(.NewTab, alt_mod, .Other, ws)
+
+    // Once the active tab is split, Alt+Arrow routes to split pane focus.
+    let _ = p0
+    let split_res = ly_split(mut ws, .Horizontal)
+    assert split_res is .Some(_)
+    assert !bt_should_passthrough_alt_arrow(.FocusLeft, alt_mod, .Other, ws)
+    assert !bt_should_passthrough_alt_arrow(.FocusRight, alt_mod, .Other, ws)
+}
+
+test "Hemoglobin Phase 1: Artery project cache invalidates cleanly" {
+    let m: BtWinModel = cht_model()
+    assert !m.artery.projects_cached
+    m.artery.projects_cached = true
+    m.artery.cached_projects.push("demo")
+    assert m.artery.cached_projects.len() == 1u64
+    vs_invalidate_project_cache(mut m)
+    assert !m.artery.projects_cached
+    assert m.artery.cached_projects.len() == 0u64
+}
+
+test "Hemoglobin Phase 4: Single-instance warm launcher isolates demo, config, cmd, and --isolated" {
+    let normal = dm_parse_args(Vec.new<str>())
+    assert !normal.isolated
+    assert bt_should_use_single_instance(normal, false)
+    assert !bt_should_use_single_instance(normal, true)
+
+    let iso = dm_parse_args(["--isolated"])
+    assert iso.isolated
+    assert !bt_should_use_single_instance(iso, false)
+
+    let demo = dm_parse_args(["--demo"])
+    assert !bt_should_use_single_instance(demo, false)
+
+    let cfg = dm_parse_args(["--config", "custom.toml"])
+    assert !bt_should_use_single_instance(cfg, false)
+
+    let cmd = dm_parse_args(["--cmd", "echo hi"])
+    assert !bt_should_use_single_instance(cmd, false)
+
+    let dir_only = dm_parse_args(["--dir", "/tmp"])
+    assert bt_should_use_single_instance(dir_only, false)
+}
+
+test "Hemoglobin Phase 4: Retained chrome memo stamps detect tab, studio, and focus changes" {
+    let m: BtWinModel = cht_model()
+    let pal: ChPalette = ChPalette { bg: m.theme.bg, is_dark: m.is_dark, focused: m.is_focused }
+    let s_bar0 = ch_stamp_bar(m, pal, 40.0)
+    let s_panel0 = ch_stamp_panel(m, pal, 280.0)
+    let s_rail0 = ch_stamp_rail(m, pal)
+    let s_status0 = ch_stamp_status(m, pal)
+
+    // Unchanged model produces identical memo stamps.
+    assert ch_stamp_bar(m, pal, 40.0) == s_bar0
+    assert ch_stamp_panel(m, pal, 280.0) == s_panel0
+    assert ch_stamp_rail(m, pal) == s_rail0
+    assert ch_stamp_status(m, pal) == s_status0
+
+    // Studio filter / selection updates invalidate panel stamp without invalidating bar stamp.
+    m.studio.filter = "main"
+    assert ch_stamp_panel(m, pal, 280.0) != s_panel0
+    assert ch_stamp_bar(m, pal, 40.0) == s_bar0
+
+    // Adding a tab invalidates bar stamp without invalidating status stamp.
+    let _ = ly_new_tab(mut m.ws)
+    assert ch_stamp_bar(m, pal, 40.0) != s_bar0
+    assert ch_stamp_status(m, pal) == s_status0
+
+    // Direct passthrough toggle invalidates status stamp.
+    m.studio.passthrough = true
+    assert ch_stamp_status(m, pal) != s_status0
+}

@@ -1,0 +1,65 @@
+/// One request, one bounded reply. No shell interpolation or background server.
+namespace bridge
+
+priv fn v_field(s: str) -> str {
+    if !s.contains("%") && !s.contains("\n") && !s.contains("\r") && !s.contains("\t") { return s.clone() }
+    std.text.replace(std.text.replace(std.text.replace(std.text.replace(s, "%", "%25"), "\t", "%09"), "\r", "%0D"), "\n", "%0A")
+}
+
+priv fn v_dispatch(action: str, value: str, input: str) -> Vec<VRow> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    if action == "file.expand" { return vein("file.list", value, input) }
+    if action == "file.expandHidden" { return vein("file.hidden", value, input) }
+    if action.starts_with("file.") { return vein(action, value, input) }
+    if action.starts_with("git.") { return clot(action, value, input) }
+    if action.starts_with("pulse.") { return pulse(action, value, input) }
+    if action.starts_with("echo.") { return echo_panel(action, value, input) }
+    let rows = Vec.new<VRow>()
+    if action == "studio.home" {
+        let cwd = std.sys.Env.var_non_empty("PWD") ?? ""
+        row(mut rows, "info", "Working directory", cwd, "host.cd", cwd)
+    } else if action == "cortex.discover" {
+        let lookup = std.sys.command("/bin/bash")
+        lookup.args = ["--norc", "--noprofile", "-c", "for tool; do type -P -- \"$$tool\" >/dev/null && printf '%s\\n' \"$$tool\"; done; exit 0", "vesper", "omp", "codex", "claude", "pi", "opencode", "agy", "gemini", "aider"]
+        lookup.timeout_ns = 1_000_000_000u64
+        if (try std.sys.run_bytes(lookup, 512)) is .Ok(result) && result.status is .Code(0) && !result.timed_out && !result.truncated {
+            for tool in std.text.from_utf8_lossy(result.stdout.view_of()).split("\n") {
+                if !tool.is_empty() { row(mut rows, "action", tool, "Launch", "host.launch", tool) }
+            }
+        }
+    } else {
+        row(mut rows, "error", "Unknown workspace request", action, "", "")
+    }
+    rows
+}
+
+priv fn v_format_reply(rows: Vec<VRow>, cwd: str, distro: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_line("vesper1\t${v_field(cwd)}\t${v_field(distro)}")
+    let used: u64 = 0
+    for r in rows {
+        let text: str = "${v_field(r.kind)}\t${v_field(r.label)}\t${v_field(r.detail)}\t${v_field(r.action)}\t${v_field(r.value)}"
+        if used + text.len() > 2_097_152u64 {
+            out.push_line("warning\tOutput limited to 2 MiB\t\t\t")
+            break
+        }
+        used += text.len() + 1u64
+        out.push_line(text)
+    }
+    out.finish()
+}
+
+priv fn v_run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    if args.len() != 3u64 { return 2u8 }
+    let rows = v_dispatch(args[0], args[1], args[2])
+    let cwd = std.sys.Env.var_non_empty("PWD") ?? ""
+    let distro: str = std.sys.Env.var_non_empty("WSL_DISTRO_NAME") ?? ""
+    let body = v_format_reply(rows, cwd, distro)
+    if (try std.sys.Stdio.write_out_or_broken_pipe(body)) is .Err(_) { return 1u8 }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live } {
+        v_run(std.os.args())
+    }
+}

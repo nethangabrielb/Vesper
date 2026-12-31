@@ -1,0 +1,52 @@
+namespace bridge
+
+priv fn echo_panel(action: str, value: str, input: str) -> Vec<VRow> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let rows: Vec<VRow> = []
+    row(mut rows, "action", "History", "Project first", "echo.history", "")
+    row(mut rows, "action", "Search history", "Fuzzy command or directory", "ask:echo.history", "")
+    row(mut rows, "action", "Favorites", "Saved commands", "echo.favorites", "")
+    row(mut rows, "action", "Clear history", "Delete Vesper history for this Linux user; keep favorites", "confirm:echo.clear", "")
+    let text = match pulse_capture("/echo.sh", action, value, "") {
+        .Some(s) => s,
+        .None => {
+            row(mut rows, "error", "Echo unavailable", "History locked, expired or not private", "", "")
+            return rows
+        },
+    }
+    let entries: Vec<Vec<str>> = []
+    let keys: Vec<str> = []
+    for line in text.split("\n") {
+        let f = line.split("\t")
+        if f.len() == 5 {
+            let key = f[4].clone()
+            key.push(" ")
+            key.push(f[3])
+            keys.push(key)
+            entries.push(f)
+        }
+    }
+    let indices: Vec<u64> = []
+    if input == "" {
+        loop (i: u64 = 0) {
+            if i >= entries.len() || i >= 150 { break }
+            indices.push(i)
+            continue (i + 1)
+        }
+    } else {
+        let m = fuzzy.Matcher.new(.Smart)
+        for hit in m.rank_lines(input, keys, 150, .Fuzzy) { indices.push(hit.index) }
+    }
+    for idx in indices {
+        let f = entries[idx]
+        row(mut rows, "action", f[4], f[2], "host.insert", f[4])
+        if f[0] == "1" {
+            row(mut rows, "action", "Remove favorite", f[3], "echo.remove", f[1])
+        } else {
+            row(mut rows, "action", "Add favorite", f[3], "echo.save", f[1])
+        }
+    }
+    if indices.len() == 0 {
+        row(mut rows, "info", "No matching commands", "History requires opt-in shell integration", "", "")
+    }
+    rows
+}

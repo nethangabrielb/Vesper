@@ -1,0 +1,145 @@
+namespace bterm
+
+// One bridge page per open directory. Keys are raw WSL paths, never display text.
+priv struct VsTree {
+    pages: Map<str, Vec<VsRow>> = Map.new(),
+    focus: str = "",
+    hidden: bool = false,
+    actions: bool = false,
+}
+
+priv fn vs_tree_child(row: VsRow) -> bool { row.kind == "dir" && row.label != ".." }
+
+priv fn vs_tree_has(rows: Vec<VsRow>, path: str) -> bool {
+    for row in rows {
+        if vs_tree_child(row) && row.value == path { return true }
+    }
+    false
+}
+
+// Walk actual directory edges: /src, /src-old and names containing ':' are independent.
+priv fn vs_tree_drop(mut tree: VsTree, path: str) {
+    let work: Vec<str> = [path.clone()]
+    while work.try_pop() is .Some(key) {
+        if tree.pages.remove(key) is .Some(page) {
+            for row in page {
+                if vs_tree_child(row) && tree.pages.contains_str(row.value) { work.push(row.value.clone()) }
+            }
+        }
+    }
+}
+
+priv fn vs_tree_toggle(mut tree: VsTree, value: str) -> Option<VsCall> {
+    if value.is_empty() {
+        tree.actions = !tree.actions
+    } else if value == "up" {
+        if tree.pages.get_view_str(tree.focus) is .Some(rows) {
+            for row in rows {
+                if row.kind == "dir" && row.label == ".." && tree.pages.contains_str(row.value) {
+                    tree.focus = row.value.clone()
+                    break
+                }
+            }
+        }
+        tree.actions = false
+    } else if value.starts_with("focus:") {
+        let path = value[6..value.len()]
+        if tree.pages.contains_str(path) { tree.focus = path.clone(); tree.actions = false }
+    } else if tree.pages.contains_str(value) {
+        if value != tree.focus { vs_tree_drop(mut tree, value) }
+    } else {
+        return .Some(VsCall { action: if tree.hidden { "file.expandHidden" } else { "file.expand" }, value: value.clone() })
+    }
+    .None
+}
+
+priv fn vs_tree_reply(mut tree: VsTree, action: str, move rows: Vec<VsRow>) -> Vec<VsRow> {
+    let path = ""
+    let parent = ""
+    for row in rows {
+        if row.kind == "dir" && row.label == ".." { parent = row.value.clone() }
+        if row.action == "host.cd" { path = row.value.clone(); break }
+    }
+    // Errors have no directory controls. Leave the last successful tree intact.
+    if path.is_empty() { return move rows }
+    let hidden = action == "file.hidden" || action == "file.pageHidden" || action == "file.expandHidden"
+    if action == "file.expand" || action == "file.expandHidden" {
+        let .Some(owner) = tree.pages.get_view_str(parent) else { return vs_tree_rows(tree) }
+        if hidden != tree.hidden || !vs_tree_has(owner, path) { return vs_tree_rows(tree) }
+    } else if hidden != tree.hidden || !tree.pages.contains_str(path) {
+        tree.pages.clear()
+        tree.focus = path.clone()
+        tree.hidden = hidden
+    }
+    tree.actions = false
+    // A preview return or page change replaces only its own listing. Retire branches
+    // that disappeared, keeping siblings and still-visible descendants expanded.
+    if tree.pages.remove(path) is .Some(old) {
+        for row in old {
+            if vs_tree_child(row) && tree.pages.contains_str(row.value) && !vs_tree_has(rows, row.value) {
+                vs_tree_drop(mut tree, row.value)
+            }
+        }
+    }
+    tree.pages.insert(move path, move rows)
+    vs_tree_rows(tree)
+}
+
+priv fn vs_tree_copy(row: VsRow, depth: u64) -> VsRow {
+    VsRow { kind: row.kind.clone(), label: row.label.clone(), detail: row.detail.clone(), action: row.action.clone(), value: row.value.clone(), depth }
+}
+
+priv struct VsTreeFrame {
+    path: str,
+    name: str = "",
+    index: u64 = 0,
+}
+
+priv fn vs_tree_rows(tree: VsTree) -> Vec<VsRow> {
+    let out: Vec<VsRow> = []
+    let stack: Vec<VsTreeFrame> = [VsTreeFrame { path: tree.focus.clone() }]
+    while stack.try_pop() is .Some(frame) {
+        let .Some(page) = tree.pages.get_view_str(frame.path) else { continue }
+        let depth = stack.len()
+        while frame.index < page.len() {
+            let row = page[frame.index]
+            frame.index += 1
+            if row.kind == "section" {
+                if depth == 0 {
+                    out.push(vs_tree_copy(row, depth))
+                } else {
+                    out.push(VsRow { label: "Focus folder", detail: row.detail.clone(), action: "host.tree", value: "focus:${frame.path}", depth })
+                }
+            } else if row.kind == "dir" && row.label == ".." {
+                if depth != 0 { continue }
+                if tree.pages.contains_str(row.value) {
+                    out.push(VsRow { kind: "dir", label: "..", detail: row.detail.clone(), action: "host.tree", value: "up" })
+                } else { out.push(vs_tree_copy(row, depth)) }
+            } else if row.kind == "dir" || row.kind == "file" {
+                let item = vs_tree_copy(row, depth)
+                if depth > 0 {
+                    item.detail = if row.detail.is_empty() { frame.name.clone() } else { "${row.detail} · ${frame.name}" }
+                }
+                let open = row.kind == "dir" && tree.pages.contains_str(row.value)
+                if row.kind == "dir" {
+                    item.action = "host.tree"
+                    if open { item.kind = "dirOpen" }
+                }
+                out.push(move item)
+                if open {
+                    stack.push(move frame)
+                    stack.push(VsTreeFrame { path: row.value.clone(), name: row.label.clone() })
+                    break
+                }
+            } else if row.action == "file.page" || row.action == "file.pageHidden" || row.action.is_empty() {
+                out.push(vs_tree_copy(row, depth))
+            } else if depth == 0 {
+                if row.action == "ask:file.find" || row.action == "ask:file.findHidden" {
+                    out.push(VsRow { label: if tree.actions { "Hide folder actions" } else { "Folder actions" }, action: "host.tree" })
+                }
+                if tree.actions { out.push(vs_tree_copy(row, 1)) }
+            }
+        }
+    }
+    out
+}

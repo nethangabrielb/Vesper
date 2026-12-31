@@ -1,0 +1,356 @@
+namespace guestpty
+
+priv const gp_BUF_CAP: u64 = 65_536u64
+
+priv extern service GuestPidfdSys {
+    @target(os: "linux")
+    priv fn pidfd_open(pid: i32) -> i32 = "blood_guestpty_pidfd_open";
+    @target(os: "linux")
+    priv fn getuid() -> u32 = "blood_guestpty_getuid";
+    @target(os: "linux")
+    priv fn poll_many(@ptr fds: [i32], @ptr events: [i16], @ptr mut revents: [i16], count: u64, timeout_ms: i32) -> i32 = "blood_guestpty_poll";
+}
+
+priv fn gp_open_pidfd(pid: u32) -> i32 needs { GuestPidfdSys } {
+    if !std.os.linux() || pid == 0u32 || pid > 2_147_483_647u32 {
+        return -1i32
+    }
+    GuestPidfdSys.pidfd_open(pid.to_i32())
+}
+
+priv fn gp_close_fd(fd: i32) needs { std.os.Libc } {
+    if fd >= 0i32 {
+        std.os.close_quiet(move std.os.from_raw(fd))
+    }
+}
+
+priv fn gp_valid_pane_key(key: str) -> bool {
+    if key.len() == 0u64 || key.len() > 128u64 { return false }
+    for i in 0u64..key.len() {
+        let c = key.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn gp_extract_pane_key(prog: str, prog_args: [str]) -> str {
+    if prog == "/bin/bash" && prog_args.len() >= 6u64 && prog_args[0].ends_with("/shell/launch.sh") {
+        let key = prog_args[5]
+        if gp_valid_pane_key(key) {
+            return key.clone()
+        }
+    }
+    ""
+}
+
+priv fn gp_cleanup_pane_markers(pane_key: str) needs { std.sys.Fs, std.os.Libc, GuestPidfdSys } {
+    if pane_key.is_empty() || !gp_valid_pane_key(pane_key) || !std.os.linux() { return }
+    let uid: u64 = GuestPidfdSys.getuid().to_u64()
+    let runtime = "/tmp/vesper-${uid}"
+    let rt_st = (try std.sys.Fs.stat(runtime)).ok() ?? return
+    if !(rt_st.kind is .Dir) { return }
+    let base = "${runtime}/${pane_key}"
+    for ext in [".pty", ".cwd", ".client"] {
+        let path = "${base}${ext}"
+        if (try std.sys.Fs.stat(path)).ok() is .Some(st) {
+            if st.kind is .File {
+                let removed = (try std.sys.Fs.remove(path)).ok()
+                let _ = removed
+            }
+        }
+    }
+}
+
+priv fn dimension(text: str) -> u16 {
+    let parsed: Option<u64> = try std.text.parse_u64(text)
+    let .Some(n) = parsed else { return 0u16 }
+    if n > 65535u64 { return 0u16 }
+    n.to_u16()
+}
+
+priv fn nonblocking(fd: i32) -> i32 needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.Libc.fcntl(fd, std.os.F_GETFL, 0i32)?
+    let _ = std.os.Libc.fcntl(fd, std.os.F_SETFL, flags | std.os.O_NONBLOCK)?
+    flags
+}
+
+priv fn transient(code: i32) -> bool {
+    code == std.os.EINTR || code == std.os.EAGAIN
+}
+
+priv fn pump(mut child: pty.Pty, master: i32, pidfd: i32) needs { std.os.Libc, pty.PtySys } fails { std.os.Errno } {
+    let _ = nonblocking(master)?
+    let flags = nonblocking(1i32)?
+    defer { let _ = try std.os.Libc.fcntl(1i32, std.os.F_SETFL, flags) }
+    let fds = std.os.poll_batch(master, std.os.POLLIN)
+    let wire: buf<u8> = std.buf.filled<u8>(gp_BUF_CAP, 0u8)
+    let wire_off = 0u64
+    let wire_len = 0u64
+    let input: buf<u8> = std.buf.filled<u8>(gp_BUF_CAP, 0u8)
+    let output: buf<u8> = std.buf.filled<u8>(gp_BUF_CAP, 0u8)
+    let header: [u8; 12] = [0u8; 12]
+    let have = 0u64
+    let need = 4u64
+    let remaining = 0u64
+    let sent = 0u64
+    let buffered = 0u64
+    let emitted = 0u64
+    let produced = 0u64
+    let closing = 0u64
+    let stalled_until = 0u64
+    let reaped = false
+    loop {
+        // Drain any already-buffered wire frames before sleeping in poll(2).
+        while sent == buffered && wire_off < wire_len {
+            if remaining == 0u64 {
+                let want = need - have
+                let avail = wire_len - wire_off
+                let take = if want < avail { want } else { avail }
+                let k = 0u64
+                while k < take {
+                    header[have + k] = std.buf.get<u8>(wire, wire_off + k)
+                    k += 1u64
+                }
+                wire_off += take
+                have += take
+                if have < need { break }
+                if need == 4u64 {
+                    remaining = std.bytes.load_u32_le(header[..], 0u64).to_u64()
+                    if remaining > 4194304u64 { return }
+                    if remaining == 0u64 { need = 12u64; continue }
+                } else {
+                    let size = pty.WinSize {
+                        rows: std.bytes.load_u16_le(header[..], 4u64),
+                        cols: std.bytes.load_u16_le(header[..], 6u64),
+                        xpixel: std.bytes.load_u16_le(header[..], 8u64),
+                        ypixel: std.bytes.load_u16_le(header[..], 10u64),
+                    }
+                    let resized = (try child.resize(size)).ok()
+                    let _ = resized
+                }
+                need = 4u64
+                have = 0u64
+            } else {
+                let avail = wire_len - wire_off
+                let take = if remaining < avail { remaining } else { avail }
+                let wr = {
+                    let sl: [u8] = std.buf.slice<u8>(wire, wire_off, wire_off + take)
+                    try std.os.Libc.write(master, sl)
+                }
+                match wr {
+                    .Ok(n) => {
+                        let nu = n.to_u64()
+                        wire_off += nu
+                        remaining -= nu
+                        stalled_until = 0u64
+                        if nu < take {
+                            let rem_take = take - nu
+                            let k = 0u64
+                            while k < rem_take {
+                                std.buf.set<u8>(mut input, k, std.buf.get<u8>(wire, wire_off + k))
+                                k += 1u64
+                            }
+                            wire_off += rem_take
+                            remaining -= rem_take
+                            sent = 0u64
+                            buffered = rem_take
+                            break
+                        }
+                    },
+                    .Err(e) => {
+                        if transient(e.code) {
+                            let k = 0u64
+                            while k < take {
+                                std.buf.set<u8>(mut input, k, std.buf.get<u8>(wire, wire_off + k))
+                                k += 1u64
+                            }
+                            wire_off += take
+                            remaining -= take
+                            sent = 0u64
+                            buffered = take
+                            break
+                        }
+                        closing = std.perf.now_ns() + 200_000_000u64
+                        wire_off = wire_len
+                        break
+                    },
+                }
+            }
+        }
+        if wire_off == wire_len {
+            wire_off = 0u64
+            wire_len = 0u64
+        }
+        // Backpressure in one direction must not prevent progress in the other.
+        let reading = emitted == produced
+        let writing = sent < buffered
+        let accepting = !writing && closing == 0u64 && wire_len < gp_BUF_CAP
+        fds.items[0].fd = if reading || writing { master } else { -1i32 }
+        fds.items[0].events = (if reading { std.os.POLLIN } else { 0i16 }) | (if writing { std.os.POLLOUT } else { 0i16 })
+        fds.items[1].fd = if accepting || (stalled_until == 0u64 && closing == 0u64) { 0i32 } else { -1i32 }
+        fds.items[1].events = if accepting { std.os.POLLIN } else { 0i16 }
+        fds.items[2].fd = if reading { -1i32 } else { 1i32 }
+        fds.items[2].events = std.os.POLLOUT
+        fds.items[3].fd = if pidfd >= 0i32 && !reaped { pidfd } else { -1i32 }
+        fds.items[3].events = std.os.POLLIN
+        // Event-driven infinite wait when pidfd is available and session is active (0 Hz idle!).
+        let timeout: i32 = if closing != 0u64 {
+            20i32
+        } else if stalled_until != 0u64 {
+            50i32
+        } else if pidfd >= 0i32 && !reaped {
+            -1i32
+        } else if reaped {
+            50i32
+        } else {
+            250i32
+        }
+        let ready = try {
+            std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(4u64), timeout)?
+        } catch {
+            std.os.Errno { code } => if code == std.os.EINTR { continue } else { return }
+        }
+        if fds.items[3].revents != 0i16 {
+            reaped = child.try_wait() is .Some(_)
+            if reaped && closing == 0u64 {
+                closing = std.perf.now_ns() + 100_000_000u64
+            }
+        }
+        if ready == 0i32 && reading {
+            // Re-poll after observing exit: bytes may have arrived between poll and wait.
+            if reaped { return }
+            reaped = child.try_wait() is .Some(_)
+        }
+        if stalled_until != 0u64 && std.perf.now_ns() >= stalled_until { return }
+        if closing != 0u64 && std.perf.now_ns() >= closing {
+            // Bound hangup for a live session, but never truncate a completed child's tail.
+            if !reading && fds.items[2].revents == 0i16 { return }
+            if !reaped && !(child.try_wait() is .Some(_)) { return }
+            reaped = true
+            if reading && fds.items[0].revents == 0i16 { return }
+        }
+        let events = fds.items[0].revents
+        if !reading && fds.items[2].revents != 0i16 {
+            let wr = {
+                let sl: [u8] = std.buf.slice<u8>(output, emitted, produced)
+                try std.os.Libc.write(1i32, sl)
+            }
+            match wr {
+                .Ok(n) => emitted += n.to_u64(),
+                .Err(e) => if !transient(e.code) { return },
+            }
+        }
+        // HUP can arrive with unread bytes. Only EOF/EIO ends the drain.
+        if reading && (events & (std.os.POLLIN | std.os.POLLHUP | std.os.POLLERR)) != 0i16 {
+            let rd = {
+                let dst: [u8] = std.buf.slice_mut<u8>(mut output, 0u64, gp_BUF_CAP)
+                try std.os.Libc.read(master, mut dst)
+            }
+            match rd {
+                .Ok(n) => {
+                    if n == 0i64 { return }
+                    emitted = 0u64
+                    produced = n.to_u64()
+                    // Optimistic immediate write avoids an extra poll(POLLOUT) cycle on interactive echo.
+                    let imm = {
+                        let sl: [u8] = std.buf.slice<u8>(output, 0u64, produced)
+                        try std.os.Libc.write(1i32, sl)
+                    }
+                    match imm {
+                        .Ok(w) => emitted += w.to_u64(),
+                        .Err(e) => if !transient(e.code) { return },
+                    }
+                },
+                .Err(e) => if !transient(e.code) { return },
+            }
+        }
+        if writing && (events & std.os.POLLOUT) != 0i16 {
+            let wr = {
+                let sl: [u8] = std.buf.slice<u8>(input, sent, buffered)
+                try std.os.Libc.write(master, sl)
+            }
+            match wr {
+                .Ok(n) => {
+                    sent += n.to_u64()
+                    stalled_until = 0u64
+                },
+                .Err(e) => if !transient(e.code) { sent = buffered; closing = std.perf.now_ns() + 200_000_000u64 },
+            }
+        }
+        if fds.items[1].revents == 0i16 { continue }
+        // HUP does not imply EOF: queued frames must still be consumed in order.
+        if !accepting {
+            if sent < buffered { stalled_until = std.perf.now_ns() + 250_000_000u64 }
+            continue
+        }
+        // Coalesced 64 KiB read captures framing header + payload in one syscall (drained at loop top).
+        if wire_off > 0u64 {
+            let rem = wire_len - wire_off
+            let k = 0u64
+            while k < rem {
+                std.buf.set<u8>(mut wire, k, std.buf.get<u8>(wire, wire_off + k))
+                k += 1u64
+            }
+            wire_off = 0u64
+            wire_len = rem
+        }
+        let result = {
+            let dst: [u8] = std.buf.slice_mut<u8>(mut wire, wire_len, gp_BUF_CAP)
+            try std.os.Libc.read(0i32, mut dst)
+        }
+        match result {
+            .Err(e) => if !transient(e.code) { return },
+            .Ok(n) => {
+                if n == 0i64 {
+                    closing = std.perf.now_ns() + 200_000_000u64
+                } else {
+                    wire_len += n.to_u64()
+                }
+            },
+        }
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.os.Libc, pty.PtySys, GuestPidfdSys, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if args.len() >= 1u64 && args[0] == "--mux" {
+        let shell_dir = if args.len() >= 2u64 { args[1].clone() } else { "" }
+        let bridge_bin = if args.len() >= 3u64 { args[2].clone() } else { "" }
+        return mux_run(shell_dir, bridge_bin)
+    }
+    if args.len() < 3u64 { return 2u8 }
+    let rows = dimension(args[0])
+    let cols = dimension(args[1])
+    if rows == 0u16 || cols == 0u16 { return 2u8 }
+    let prog = args[2]
+    let pane_key = gp_extract_pane_key(prog, args.view_of()[3u64..])
+    let env_set: Vec<(str, str)> = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
+    if !pane_key.is_empty() {
+        env_set.push(("VESPER_PTY_CLEANUP", "1"))
+    }
+    let options = pty.SpawnOptions {
+        size: pty.WinSize.new(rows, cols),
+        env: .Overlay { set: move env_set },
+    }
+    let .Ok(child) = (try pty.Pty.spawn(prog, args.view_of()[3u64..], options)) else { return 127u8 }
+    let pidfd = gp_open_pidfd(child.process_id().raw())
+    if child.wait_handle().as_raw_fd() is .Some(fd) {
+        let _ = try pump(mut child, fd, pidfd)
+    }
+    gp_close_fd(pidfd)
+    let status = pty.Pty.close(move child)
+    if !pane_key.is_empty() {
+        gp_cleanup_pane_markers(pane_key)
+    }
+    match status {
+        .Exited(code) => code.to_u8(),
+        .Signaled(sig) => (128u32 + sig).to_u8(),
+        .Unknown => 125u8,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, std.os.Libc, pty.PtySys, GuestPidfdSys } {
+        run(std.os.args())
+    }
+}

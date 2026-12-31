@@ -1,0 +1,135 @@
+/// Windows owns the window and terminal grid. The distribution owns its shell, environment,
+/// filesystem and agents. Commands cross that boundary as argv, never reconstructed shell input.
+namespace bterm
+
+priv struct VsLaunch {
+    cwd: str = "",
+    distro: str = "",
+    shell: str = "auto",
+    user: str = "",
+    mode: str = "shell",
+    args: Vec<str> = [],
+}
+
+priv fn vs_clone_launch(p: VsLaunch) -> VsLaunch {
+    VsLaunch { cwd: p.cwd.clone(), distro: p.distro.clone(), shell: p.shell.clone(), user: p.user.clone(), mode: p.mode.clone(), args: p.args.clone() }
+}
+
+priv fn vs_host_root() -> str needs { std.os.Libc } {
+    let .Ok(path) = (try std.os.self_path()) else { return "" }
+    (try std.path.parent_in(std.path.host_flavor(), path)).ok() ?? ""
+}
+
+priv fn vs_linux_path(path: str) -> str {
+    if path.len() >= 3 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':' && (path.byte(2) == '\\' || path.byte(2) == '/') {
+        let suffix = std.text.replace(path[2..path.len()].clone(), "\\", "/")
+        let drive = std.text.ascii_lower_str(path[0..1].clone())
+        return "/mnt/${drive}${suffix}"
+    }
+    path.clone()
+}
+
+priv fn vs_pane_key(mux_id: u64) -> str needs { std.sys.Process } {
+    "${std.sys.Process.pid()}-${mux_id}"
+}
+
+priv fn vs_wsl_program() -> str needs { std.sys.Env } {
+    let root = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
+    "${root}\\System32\\wsl.exe"
+}
+
+priv fn vs_wsl_prefix(profile: VsLaunch, cwd: str) -> Vec<str> {
+    let args = Vec.new<str>()
+    if !profile.distro.is_empty() {
+        args.push("--distribution")
+        args.push(profile.distro.clone())
+    }
+    if !profile.user.is_empty() {
+        args.push("--user")
+        args.push(profile.user.clone())
+    }
+    args.push("--cd")
+    args.push(if cwd.is_empty() { "~" } else { vs_linux_path(cwd) })
+    args.push("--exec")
+    args
+}
+
+priv fn vs_add_launch_args(mut args: Vec<str>, root: str, cfg: BtConfig, p: VsLaunch, key: str, cmd: str) {
+    if !cmd.is_empty() {
+        args.push("/bin/sh")
+        args.push("-lc")
+        args.push(cmd.clone())
+        return
+    }
+    args.push("/bin/bash")
+    args.push("${root}/shell/launch.sh")
+    args.push(p.shell.clone())
+    args.push(if cfg.shell_integration { "1" } else { "0" })
+    args.push(if cfg.vs_history && cfg.shell_integration { "1" } else { "0" })
+    args.push(if cfg.vs_suggestions && cfg.vs_history && cfg.shell_integration { "1" } else { "0" })
+    args.push(key.clone())
+    args.push(p.mode.clone())
+    for a in p.args { args.push(a.clone()) }
+}
+
+priv fn vs_open_wsl(profile: VsLaunch, root: str, cfg: BtConfig, cwd: str, cmd: str, size: vt.GridSize, mux_id: u64) -> Result<DmTransport, str>
+    needs { std.sys.Env, std.sys.Process, pty.PtySys, std.os.Libc }
+{
+    if root.is_empty() || !root.starts_with("/") { return .Err("Place the Vesper bundle on a WSL-mounted drive") }
+    let args = vs_wsl_prefix(profile, cwd)
+    if !cfg.vs_conpty {
+        // Run the tty on Linux: ConPTY normalizes CSI-u keyboard and image sequences.
+        args.push("${root}/vesper-pty")
+        args.push("${size.rows}")
+        args.push("${size.cols}")
+    }
+    vs_add_launch_args(mut args, root, cfg, profile, vs_pane_key(mux_id), cmd)
+    let env = Vec.new<(str, str)>()
+    let opened = try ui.terminal.LocalSession.spawn_with_env(vs_wsl_program(), args.view_of(), "", size, env.view_of(), .None, Vec.new<str>(), !cfg.vs_conpty)
+    match move opened {
+        .Ok(local) => .Ok(.Local(move local)),
+        .Err(e) => .Err("Cannot start WSL: ${std.sys.IoKind.message(e.kind)}"),
+    }
+}
+
+priv fn vs_current_profile(m: BtWinModel) -> VsLaunch {
+    if ly_active_pane(m.ws) is .Some(id) {
+        if bt_find_pane_idx(m.panes.view_of(), id) is .Some(pi) {
+            return VsLaunch { distro: m.panes[pi].vs_distro.clone(), shell: m.panes[pi].vs_shell.clone(), user: m.panes[pi].vs_user.clone() }
+        }
+    }
+    VsLaunch { distro: m.cfg.vs_distro.clone(), shell: m.cfg.vs_shell.clone() }
+}
+
+priv fn vs_profile_words(raw: str) -> Vec<str> {
+    let args = Vec.new<str>()
+    let token: str = ""
+    let quote: u32 = 0
+    let escaped = false
+    let started = false
+    let i: u64 = 0
+    while i < raw.len() {
+        let d = std.text.decode_char(raw, i)
+        i += d.len
+        if d.c < 32u32 { return Vec.new<str>() }
+        if escaped {
+            std.text.push_char(mut token, d.c)
+            escaped = false
+        } else if d.c == 92u32 && quote != 39u32 {
+            escaped = true
+        } else if quote != 0u32 {
+            if d.c == quote { quote = 0 } else { std.text.push_char(mut token, d.c) }
+        } else if d.c == 39u32 || d.c == 34u32 {
+            started = true
+            quote = raw.byte(i - 1).to_u32()
+        } else if d.c == 32u32 {
+            if started { args.push(token.clone()); token = ""; started = false }
+        } else {
+            started = true
+            std.text.push_char(mut token, d.c)
+        }
+    }
+    if escaped || quote != 0u32 { return Vec.new<str>() }
+    if started { args.push(move token) }
+    args
+}

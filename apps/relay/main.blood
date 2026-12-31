@@ -1,0 +1,99 @@
+namespace relay
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Empty {}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Pane {
+    directory: str = ""
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Worktree {
+    branch: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Navigate {
+    path: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Attention {
+    message: str
+}
+
+priv fn arguments(call: mcp.Tool.Call) -> Option<str> {
+    match call.name {
+        "new_pane" => .Some(((try call.decode<Pane>()).ok() ?? return .None).directory),
+        "inspect_workspace" | "git_diff" => {
+            if (try call.decode<Empty>()) is .Err(_) { return .None }
+            .Some("")
+        }
+        "create_worktree" => .Some(((try call.decode<Worktree>()).ok() ?? return .None).branch),
+        "navigate_file" => .Some(((try call.decode<Navigate>()).ok() ?? return .None).path),
+        "attention" => .Some(((try call.decode<Attention>()).ok() ?? return .None).message),
+        _ => .None,
+    }
+}
+
+priv fn handle(path: str, call: mcp.Tool.Call) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let value = arguments(call) ?? return mcp.Tool.Result.error("Invalid arguments")
+    let response = relaywire.request(path, call.name, value)
+    if response.accepted { mcp.Tool.Result.text(response.text) } else { mcp.Tool.Result.error(response.text) }
+}
+
+priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
+    let none = r#"{"type":"object","properties":{},"additionalProperties":false}"#
+    mcp.Catalog.new(tools: [
+        mcp.Tool.new("new_pane", "Request a pane, optionally in an absolute WSL directory.",
+            mcp.Schema.parse(r#"{"type":"object","properties":{"directory":{"type":"string","maxLength":1024}},"additionalProperties":false}"#)?),
+        mcp.Tool.new("inspect_workspace", "Request workspace tabs and working directories.", mcp.Schema.parse(none)?),
+        mcp.Tool.new("git_diff", "Request that Vesper show the active workspace's Git diff.", mcp.Schema.parse(none)?),
+        mcp.Tool.new("create_worktree", "Request a new worktree for a simple branch name in the active repository.",
+            mcp.Schema.parse(r#"{"type":"object","properties":{"branch":{"type":"string","pattern":"^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"}},"required":["branch"],"additionalProperties":false}"#)?),
+        mcp.Tool.new("navigate_file", "Request navigation to an absolute WSL file path.",
+            mcp.Schema.parse(r#"{"type":"object","properties":{"path":{"type":"string","pattern":"^/","maxLength":1024}},"required":["path"],"additionalProperties":false}"#)?),
+        mcp.Tool.new("attention", "Request attention with a short single-line message (240 UTF-8 bytes maximum).",
+            mcp.Schema.parse(r#"{"type":"object","properties":{"message":{"type":"string","minLength":1,"maxLength":240}},"required":["message"],"additionalProperties":false}"#)?),
+    ])?
+}
+
+priv fn serve(path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    try {
+        let config = mcp.Session.Config.new("vesper-relay", "0.2.0")
+        config.max_message_bytes = 65536
+        config.max_in_flight = 1
+        config.instructions = .Some("Each request requires individual approval in Vesper within 60 seconds.")
+        let session = mcp.Session.new(move config, catalog()?)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            if move event is .CallTool(call) {
+                let out = handle(path, call)
+                let _ = session.reply_tool(call.id, move out)
+            }
+        }
+        0
+    } catch {
+        mcp.Error { .. } => { std.sys.Stdio.eprintln("Cannot initialize relay"); 1 },
+        mcp.stdio.Error { .. } => { std.sys.Stdio.eprintln("Relay transport failed"); 1 },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Env, std.os.Libc } {
+    let args = std.os.args()
+    if args.len() != 2 || args[0] != "--config" {
+        std.sys.Stdio.eprintln("Usage: vesper-relay --config <absolute-config-path>")
+        return 2
+    }
+    if !relaywire.enabled(args[1]) {
+        std.sys.Stdio.eprintln("Vesper relay is disabled or unavailable")
+        return 1
+    }
+    serve(args[1])
+}

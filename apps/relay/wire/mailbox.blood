@@ -1,0 +1,184 @@
+namespace relaywire
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct VsRequest {
+    pub id: str
+    pub tool: str
+    pub value: str
+    pub session: str
+    pub sent: u64
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Reply {
+    pub id: str
+    pub accepted: bool
+    pub text: str
+}
+
+priv const TIMEOUT: u64 = 60_000_000_000
+
+priv fn nonce() -> Option<str> needs { std.sys.Random } {
+    let bytes = (try std.sys.Random.bytes(16)).ok() ?? return .None
+    if bytes.len() != 16 { return .None }
+    let out = std.bytes.Bytes.with_capacity(32)
+    let digits = "0123456789abcdef"
+    for b in bytes {
+        out.push_byte(digits.byte(b.to_u64() / 16))
+        out.push_byte(digits.byte(b.to_u64() % 16))
+    }
+    .Some(out.into_str_lossy())
+}
+
+priv fn token(s: str) -> bool {
+    if s.len() != 32 { return false }
+    let i: u64 = 0
+    while i < 32 {
+        let c = s.byte(i)
+        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+        i += 1
+    }
+    true
+}
+
+// Absolute local config path only; reject symlinks in all ancestor components.
+priv fn location(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.len() < 2 || path.len() > 4096 { return .None }
+    let win = std.os.target() is .Windows
+    if win {
+        if path.len() < 4 || !alpha(path.byte(0)) || path.byte(1) != 58 || (path.byte(2) != 47 && path.byte(2) != 92) { return .None }
+    } else if !path.starts_with("/") { return .None }
+    let start: u64 = if win { 3 } else { 1 }
+    let i: u64 = start
+    while i <= path.len() {
+        if i == path.len() || path.byte(i) == 47 || path.byte(i) == 92 {
+            let part = path[start..i]
+            if part.is_empty() || part.ends_with(".") || part.ends_with(" ") { return .None }
+            if i < path.len() {
+                let st = (try std.sys.Fs.stat(path[0..i])).ok() ?? return .None
+                if !(st.kind is .Dir) { return .None }
+            }
+            start = i + 1
+        } else if path.byte(i) < 32 || path.byte(i) == 127 || path.byte(i) == 58 { return .None }
+        i += 1
+    }
+    .Some("${path}.relay")
+}
+
+priv fn safe(dir: str) -> bool needs { std.sys.Fs } {
+    let st = (try std.sys.Fs.stat(dir)).ok() ?? return false
+    st.kind is .Dir && (std.os.target() is .Windows || (st.mode & 63u16) == 0)
+}
+
+priv fn get(path: str, limit: u64) -> Option<str> needs { std.sys.Fs } {
+    let st = (try std.sys.Fs.stat(path)).ok() ?? return .None
+    if !(st.kind is .File) || st.nlink > 1 || st.len > limit { return .None }
+    let bytes = (try std.sys.Fs.read_regular_bounded_nofollow(path, limit)).ok() ?? return .None
+    (try std.bytes.to_str(bytes.view_of())).ok()
+}
+
+priv fn put(path: str, body: str) -> bool needs { std.sys.Fs } {
+    let .Ok(file) = (try std.sys.AtomicFile.create(path, 384)) else { return false }
+    if (try file.write_all(body)) is .Err(_) { file.abort(); return false }
+    (try file.commit()) is .Ok(_)
+}
+
+priv fn remove(path: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(path)
+}
+
+pub fn enable(path: str, enabled: bool) needs { std.sys.Fs, std.sys.Random } {
+    let dir = location(path) ?? return
+    if !safe(dir) {
+        if !enabled { return }
+        if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err(_) { return }
+        if !safe(dir) { return }
+    }
+    remove("$dir/session")
+    remove("$dir/in")
+    remove("$dir/pending")
+    remove("$dir/out")
+    if enabled && nonce() is .Some(key) { let _ = put("$dir/session", key) }
+}
+
+pub fn enabled(path: str) -> bool needs { std.sys.Fs } {
+    let dir = location(path) ?? return false
+    safe(dir) && token(get("$dir/session", 32) ?? "")
+}
+
+priv fn current(dir: str, key: str) -> bool needs { std.sys.Fs } {
+    safe(dir) && (get("$dir/session", 32) ?? "") == key
+}
+
+priv fn read_request(dir: str, slot: str) -> Option<VsRequest> needs { std.sys.Fs, std.sys.Clock } {
+    if !safe(dir) { return .None }
+    let body = get("$dir/$slot", 8192) ?? return .None
+    let r = (try std.json.decode_bytes<VsRequest>(body)).ok() ?? return .None
+    let now = std.sys.Clock.now()
+    if r.sent > now || now - r.sent >= TIMEOUT || !token(r.id) || !token(r.session) || !valid(r.tool, r.value) || !current(dir, r.session) { return .None }
+    .Some(move r)
+}
+
+pub fn poll(path: str) -> Option<VsRequest> needs { std.sys.Fs, std.sys.Clock } {
+    let dir = location(path) ?? return .None
+    let r = read_request(dir, "in") ?? return .None
+    if (try std.sys.Fs.rename("$dir/in", "$dir/pending")) is .Err(_) { return .None }
+    .Some(move r)
+}
+
+pub fn pending(path: str, r: VsRequest) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let dir = location(path) ?? return false
+    let p = read_request(dir, "pending") ?? return false
+    p.id == r.id && p.session == r.session && p.sent == r.sent && p.tool == r.tool && p.value == r.value
+}
+
+pub fn answer(path: str, r: VsRequest, accepted: bool, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    if !pending(path, r) { return }
+    let dir = location(path) ?? return
+    let ok = accepted && text.len() <= 32768
+    let result = Reply { id: r.id.clone(), accepted: ok, text: if !accepted { "Request declined" } else if !ok { "Result too large" } else { text.clone() } }
+    remove("$dir/pending")
+    let _ = put("$dir/out", std.json.encode(result))
+}
+
+priv fn error(text: str) -> Reply {
+    Reply { id: "", accepted: false, text: text.clone() }
+}
+
+priv fn clear(dir: str) needs { std.sys.Fs } {
+    if safe(dir) {
+        remove("$dir/in")
+        remove("$dir/pending")
+        remove("$dir/out")
+    }
+}
+
+pub fn request(path: str, tool: str, value: str) -> Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !valid(tool, value) { return error("Invalid arguments") }
+    let dir = location(path) ?? return error("Invalid config path")
+    if !safe(dir) { return error("Relay not enabled") }
+    let key = get("$dir/session", 32) ?? return error("Relay not enabled")
+    if !token(key) { return error("Invalid session") }
+    let .Ok(held) = (try std.sys.Fs.try_lock_path("$dir/in")) else { return error("Cannot lock inbox") }
+    let lock = move held ?? return error("Relay busy")
+    defer lock.release()
+    if !current(dir, key) { return error("Relay not enabled") }
+    clear(dir)
+    defer clear(dir)
+    let id = nonce() ?? return error("Cannot generate request id")
+    let sent = std.sys.Clock.now()
+    let r = VsRequest { id: id.clone(), session: key.clone(), sent, tool: tool.clone(), value: value.clone() }
+    if !put("$dir/in", std.json.encode(r)) { return error("Cannot deliver request") }
+    while std.sys.Clock.now() - sent < TIMEOUT {
+        if !current(dir, key) { return error("Relay disabled") }
+        if get("$dir/out", 200000) is .Some(body) {
+            let reply = (try std.json.decode_bytes<Reply>(body)).ok() ?? return error("Invalid response")
+            if reply.id != id || reply.text.len() > 32768 { return error("Invalid response") }
+            return move reply
+        }
+        std.sys.Clock.sleep(std.time.nanos(100_000_000))
+    }
+    error("Approval timed out")
+}

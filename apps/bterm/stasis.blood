@@ -1,0 +1,307 @@
+namespace bterm
+
+priv struct StPane {
+    id: PaneId,
+    cwd: str,
+    session: str,
+    distro: str,
+    shell: str,
+    user: str,
+}
+
+priv struct StSaved {
+    ws: LyWorkspace,
+    panes: Vec<StPane>,
+}
+
+priv const ST_LIMIT: u64 = 64u64
+/// Every f32 in [0.1, 0.9] is an exact multiple of 2^-27.
+priv const ST_SCALE: f32 = 134217728.0f32
+priv const ST_HEADER: str = "Vesper workspace 1"
+priv const ST_INVALID: str = "Invalid or incomplete workspace"
+
+priv fn st_identifier(s: str, extended: bool) -> bool {
+    if s.is_empty() || s.len() > 128u64 || s.byte(s.len() - 1u64) == ' ' { return false }
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') || b == '_' { continue }
+        if i == 0u64 || !(b == '-' || (extended && (b == '.' || b == ' '))) { return false }
+    }
+    true
+}
+
+priv fn st_valid_name(name: str) -> bool {
+    name.len() <= 64u64 && st_identifier(name, true)
+        && (name == "latest" || !std.text.eq_ignore_ascii_case(name, "latest"))
+}
+
+priv fn st_valid_pane(cwd: str, session: str, distro: str, shell: str, user: str) -> bool {
+    if cwd.len() > 4096u64 || (!cwd.is_empty() && !cwd.starts_with("/")) { return false }
+    let i: u64 = 0u64
+    while i < cwd.len() {
+        let d = std.text.decode_char(cwd, i)
+        if dm_is_line_control(d.c) || dm_is_bidi_control(d.c) { return false }
+        i += d.len
+    }
+    (session.is_empty() || (session.len() <= 96u64 && st_identifier(session, false)))
+        && (distro.is_empty() || st_identifier(distro, true))
+        && (user.is_empty() || st_identifier(user, false))
+        && (shell.is_empty() || cfg_shell_profile(shell))
+}
+
+priv fn st_num(mut out: std.bytes.Bytes, n: u64) {
+    out.push_u64(n)
+    out.push_byte('\n')
+}
+
+priv fn st_line(mut out: std.bytes.Bytes, s: str) {
+    out.push_str(s)
+    out.push_byte('\n')
+}
+
+/// Prefix trees contain no child indices. A file cannot express a cycle, a shared
+/// subtree or a jump into another tab. Only pane IDs escape the layout arena.
+priv fn st_encode(m: BtWinModel) -> Result<str, str> {
+    let count = m.ws.tabs.len()
+    if m.panes.len() > ST_LIMIT { return .Err("Workspaces support up to 64 panes") }
+    if count == 0u64 || count > ST_LIMIT || m.ws.active >= count { return .Err(ST_INVALID) }
+    let out = std.bytes.Bytes.with_capacity(512u64)
+    st_line(mut out, ST_HEADER)
+    st_num(mut out, count)
+    st_num(mut out, m.ws.active)
+    let used = Vec.filled<bool>(m.panes.len(), false)
+    let total = 0u64
+    for t in 0u64..count {
+        let n = m.ws.tabs[t].nodes.len()
+        if n == 0u64 || n >= ST_LIMIT * 2u64 { return .Err(ST_INVALID) }
+        let focused = m.ws.tabs[t].focused
+        st_num(mut out, focused.raw)
+        if m.ws.tabs[t].zoomed is .Some(z) {
+            if z != focused || n == 1u64 { return .Err(ST_INVALID) }
+            st_num(mut out, 1u64)
+        } else {
+            st_num(mut out, 0u64)
+        }
+        let stack = Vec.with_capacity<u64>(n)
+        stack.push(m.ws.tabs[t].root)
+        let visited = Vec.filled<bool>(n, false)
+        let seen = 0u64
+        let found = false
+        while stack.try_pop() is .Some(idx) {
+            if idx >= n || visited[idx] { return .Err(ST_INVALID) }
+            visited[idx] = true
+            seen += 1u64
+            match m.ws.tabs[t].nodes[idx] {
+                .Leaf { pane } => {
+                    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return .Err(ST_INVALID) }
+                    if used[pi] || pane.raw == 0u64 || pane.raw > 4294967295u64 { return .Err(ST_INVALID) }
+                    used[pi] = true
+                    total += 1u64
+                    if pane == focused { found = true }
+                    if !st_valid_pane(m.panes[pi].cwd, m.panes[pi].vs_session,
+                        m.panes[pi].vs_distro, m.panes[pi].vs_shell, m.panes[pi].vs_user) {
+                        return .Err("Invalid workspace directory or profile")
+                    }
+                    st_line(mut out, "P")
+                    st_num(mut out, pane.raw)
+                    st_line(mut out, m.panes[pi].cwd)
+                    st_line(mut out, m.panes[pi].vs_session)
+                    st_line(mut out, m.panes[pi].vs_distro)
+                    st_line(mut out, m.panes[pi].vs_shell)
+                    st_line(mut out, m.panes[pi].vs_user)
+                },
+                .Split { dir, ratio, first, second, .. } => {
+                    if ly_clamp_ratio(ratio) != ratio { return .Err(ST_INVALID) }
+                    st_line(mut out, if dir == .Horizontal { "H" } else { "V" })
+                    st_num(mut out, (ratio * ST_SCALE).to_u64())
+                    stack.push(second)
+                    stack.push(first)
+                },
+            }
+        }
+        if !found || seen != n { return .Err(ST_INVALID) }
+    }
+    if total != m.panes.len() { return .Err(ST_INVALID) }
+    .Ok(out.into_str_lossy())
+}
+
+priv fn st_field(text: str, mut pos: u64, limit: u64) -> Option<str> {
+    let start = pos
+    let end = std.text.find_byte_in(text, start, text.len(), '\n')
+    if end >= text.len() || end - start > limit { return .None }
+    pos = end + 1u64
+    .Some(text[start..end].clone())
+}
+
+/// Bound the digit count before conversion, and leave ample room for fresh IDs.
+priv fn st_read_num(text: str, mut pos: u64) -> Option<u64> {
+    let start = pos
+    let n = 0u64
+    while pos < text.len() {
+        let b = text.byte(pos)
+        pos += 1u64
+        if b == '\n' && pos > start + 1u64 && n <= 4294967295u64 { return .Some(n) }
+        if b < '0' || b > '9' || pos - start > 10u64 || (pos > start + 1u64 && n == 0u64) { return .None }
+        n = n * 10u64 + (b - '0').to_u64()
+    }
+    .None
+}
+
+priv fn st_decode(text: str) -> Option<StSaved> {
+    let pos = 0u64
+    if st_field(text, mut pos, ST_HEADER.len()) != .Some(ST_HEADER) { return .None }
+    let .Some(count) = st_read_num(text, mut pos) else { return .None }
+    let .Some(active) = st_read_num(text, mut pos) else { return .None }
+    if count > ST_LIMIT || active >= count { return .None }
+    let ws = LyWorkspace {
+        tabs: Vec.with_capacity<LyTab>(count), active, next_pane: 1u64,
+        next_tab: count + 1u64, next_split: 1u64, next_seq: count + 2u64,
+    }
+    let panes = Vec.new<StPane>()
+    for t in 0u64..count {
+        let .Some(focus) = st_read_num(text, mut pos) else { return .None }
+        let .Some(zoom) = st_read_num(text, mut pos) else { return .None }
+        if zoom > 1u64 { return .None }
+        let focused = PaneId { raw: focus }
+        let found = false
+        let nodes = Vec.new<LyNode>()
+        // Only a split's second child is pending: its first child follows it
+        // immediately, and its second follows the first complete subtree.
+        let pending = Vec.new<u64>()
+        loop {
+            let .Some(kind) = st_field(text, mut pos, 1u64) else { return .None }
+            let .Some(value) = st_read_num(text, mut pos) else { return .None }
+            if kind == "P" {
+                if value == 0u64 || panes.len() >= ST_LIMIT { return .None }
+                let id = PaneId { raw: value }
+                for i in 0u64..panes.len() {
+                    if panes[i].id == id { return .None }
+                }
+                let .Some(cwd) = st_field(text, mut pos, 4096u64) else { return .None }
+                let .Some(session) = st_field(text, mut pos, 96u64) else { return .None }
+                let .Some(distro) = st_field(text, mut pos, 128u64) else { return .None }
+                let .Some(shell) = st_field(text, mut pos, 13u64) else { return .None }
+                let .Some(user) = st_field(text, mut pos, 128u64) else { return .None }
+                if !st_valid_pane(cwd, session, distro, shell, user) { return .None }
+                panes.push(StPane { id, cwd, session, distro, shell, user })
+                nodes.push(LyNode.Leaf { pane: id })
+                if id == focused { found = true }
+                if value >= ws.next_pane { ws.next_pane = value + 1u64 }
+                let .Some(parent) = pending.try_pop() else { break }
+                let .Split { id: sid, dir, ratio, first, .. } = nodes[parent] else { return .None }
+                let second = nodes.len()
+                nodes[parent] = LyNode.Split { id: sid, dir, ratio, first, second }
+            } else if kind == "H" || kind == "V" {
+                if ws.next_split > ST_LIMIT - count { return .None }
+                let ratio = value.to_f32() / ST_SCALE
+                if ly_clamp_ratio(ratio) != ratio || (ratio * ST_SCALE).to_u64() != value { return .None }
+                let id = ly_alloc_split(mut ws)
+                let dir: SplitDir = if kind == "H" { .Horizontal } else { .Vertical }
+                let idx = nodes.len()
+                pending.push(idx)
+                nodes.push(LyNode.Split { id, dir, ratio, first: idx + 1u64, second: LY_NO_NODE })
+            } else {
+                return .None
+            }
+        }
+        if !found || (zoom == 1u64 && nodes.len() == 1u64) { return .None }
+        ws.tabs.push(LyTab {
+            id: TabId { raw: t + 1u64 }, root: 0u64, nodes, focused,
+            zoomed: if zoom == 1u64 { .Some(focused) } else { .None },
+            title: .None, unread: false, mru_seq: if t == active { count + 1u64 } else { t + 1u64 },
+        })
+    }
+    if pos != text.len() { return .None }
+    .Some(StSaved { ws, panes })
+}
+
+priv fn st_directory(config_path: str) -> str {
+    std.text.concat(config_path, ".workspaces")
+}
+
+priv fn st_path(dir: str, name: str) -> str {
+    // Prefix prevents Windows device names (CON, AUX, COM1, etc.).
+    cio_join_rel(dir, std.text.concat("ws-", std.text.concat(name, ".vws")), '/')
+}
+
+priv fn st_check_entry(path: str, directory: bool, allow_missing: bool) -> Result<(), str> needs { std.sys.Fs } {
+    match cio_lstat_checked(path, "Cannot inspect workspace: ") {
+        .Err(msg) => .Err(msg.clone()),
+        .Ok(.None) => if allow_missing { .Ok(()) } else { .Err("Workspace not found") },
+        .Ok(.Some(st)) => {
+            if (directory && st.kind is std.sys.FileKind.Dir) || (!directory && st.kind is std.sys.FileKind.File) {
+                .Ok(())
+            } else {
+                .Err("Unsafe workspace path")
+            }
+        },
+    }
+}
+
+priv fn st_save(config_path: str, name: str, m: BtWinModel) -> Result<(), str> needs { std.sys.Fs } {
+    let text = match st_encode(m) {
+        .Ok(s) => s,
+        .Err(msg) => return .Err(msg.clone()),
+    }
+    st_write(config_path, name, text)
+}
+
+priv fn st_write(config_path: str, name: str, text: str) -> Result<(), str> needs { std.sys.Fs } {
+    if config_path.is_empty() || !st_valid_name(name) { return .Err("Invalid workspace name or config path") }
+    let dir = st_directory(config_path)
+    let path = st_path(dir, name)
+    if cio_ensure_parent_dir(dir) is .Err(msg) { return .Err(msg.clone()) }
+    let create: Result<(), str> = try {
+        std.sys.Fs.create_dir_mode(dir, 448u32)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => {
+            if kind is std.sys.IoKind.Exists { .Ok(()) } else { .Err(cio_fmt_io_error("Cannot create workspace directory: ", kind, p)) }
+        },
+    }
+    if create is .Err(msg) { return .Err(msg.clone()) }
+    if st_check_entry(dir, true, false) is .Err(msg) { return .Err(msg.clone()) }
+    if st_check_entry(path, false, true) is .Err(msg) { return .Err(msg.clone()) }
+    try {
+        std.sys.write_text(path, text)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path: p } => .Err(cio_fmt_io_error("Cannot save workspace: ", kind, p)),
+    }
+}
+
+priv fn st_load(config_path: str, name: str) -> Result<StSaved, str> needs { std.sys.Fs } {
+    if config_path.is_empty() || !st_valid_name(name) { return .Err("Invalid workspace name or config path") }
+    let dir = st_directory(config_path)
+    let path = st_path(dir, name)
+    if st_check_entry(dir, true, false) is .Err(msg) { return .Err(msg.clone()) }
+    if st_check_entry(path, false, false) is .Err(msg) { return .Err(msg.clone()) }
+    match cio_read_text_bounded(path, "Cannot read workspace: ") {
+        .PermanentErr(msg) => .Err(msg.clone()),
+        .TransientErr(msg) => .Err(msg.clone()),
+        .Ok(text) => {
+            let .Some(saved) = st_decode(text) else { return .Err(ST_INVALID) }
+            .Ok(saved)
+        },
+    }
+}
+
+priv fn st_list(config_path: str) -> Vec<str> needs { std.sys.Fs } {
+    let names = Vec.new<str>()
+    if config_path.is_empty() { return names }
+    let dir = st_directory(config_path)
+    if st_check_entry(dir, true, false) is .Err(_) { return names }
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return names,
+    }
+    for i in 0u64..entries.len() {
+        let n = entries[i].name.len()
+        if !(entries[i].kind is std.sys.FileKind.File) || n <= 7u64 || n > 71u64 { continue }
+        if !entries[i].name.starts_with("ws-") || !entries[i].name.ends_with(".vws") { continue }
+        let name = entries[i].name[3u64..n - 4u64].clone()
+        if name != "latest" && st_valid_name(name) { names.push(name) }
+    }
+    names
+}

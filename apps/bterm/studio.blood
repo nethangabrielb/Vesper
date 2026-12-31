@@ -1,0 +1,236 @@
+/// Small window-local view model. A tool changes the layout, never the shell process.
+namespace bterm
+
+@derive(Copy, Eq, Show)
+priv enum VsTool {
+    Files, Git, Agents, Pulse, Echo, Projects, Profiles, Search, Studio, Focus, Void, Passthrough, Preferences, Branches, Sessions, Windows,
+}
+
+priv struct VsRow {
+    kind: str = "action",
+    label: str,
+    detail: str = "",
+    action: str = "",
+    value: str = "",
+    depth: u64 = 0,
+}
+
+priv struct VsCall {
+    action: str,
+    value: str = "",
+    input: str = "",
+    destructive: bool = false,
+}
+
+priv struct VsStudio {
+    mode: str = "studio",
+    last_mode: str = "studio",
+    panel: bool = true,
+    tool: VsTool = .Files,
+    rows: Vec<VsRow> = [],
+    tree: VsTree = VsTree {},
+    matches: Vec<u64> = [],
+    selected: u64 = 0,
+    first: u64 = 0,
+    editing: bool = false,
+    passthrough: bool = false,
+    filter: str = "",
+    prompt: str = "",
+    hint: str = "",
+    pending: Option<VsCall> = .None,
+    confirming: bool = false,
+    request: Option<VsCall> = .None,
+    last: VsCall = VsCall { action: "" },
+    generation: u64 = 0,
+    mux_id: u64 = 0,
+    context: str = "",
+    distro: str = "",
+    cwd: str = "",
+    saved_cwd: str = "",
+    open_file: str = "",
+    lookup_path: str = "",
+    busy: bool = false,
+    modifying: bool = false,
+    updated: u64 = 0,
+    used: u64 = 0,
+    selected_profile: str = "",
+    error: str = "",
+    image: VsImage = VsImage {},
+    relay: Option<relaywire.VsRequest> = .None,
+    samples: Vec<u64> = [],
+    save_at: u64 = 0,
+    last_save: u64 = 0,
+    saved_signature: str = "",
+}
+
+priv fn vs_new_studio(cfg: BtConfig, quick: bool, demo: bool) -> VsStudio {
+    let mode = if quick { "focus" } else { cfg.vs_mode.clone() }
+    let s = VsStudio { mode, panel: !quick }
+    if demo {
+        s.tool = .Agents
+        s.panel = !quick
+        s.rows = vs_agent_choices(cfg)
+        vs_refilter(mut s)
+    }
+    s
+}
+
+priv fn vs_active_idx(m: BtWinModel) -> Option<u64> {
+    let .Some(id) = ly_active_pane(m.ws) else { return .None }
+    bt_find_pane_idx(m.panes.view_of(), id)
+}
+
+priv fn vs_tool_label(t: VsTool) -> str {
+    match t {
+        .Files => "Explorer", .Git => "Source control", .Agents => "Agents", .Pulse => "Pulse   /   Linux",
+        .Echo => "Command history", .Projects => "Projects", .Profiles => "Shell profiles", .Search => "Find files",
+        .Preferences => "Workspace settings", .Branches => "Branches", .Sessions => "Sessions", .Windows => "Pulse   /   Windows",
+        .Studio => "Studio", .Focus => "Focus", .Void => "Zen", .Passthrough => "Direct input",
+    }
+}
+
+priv fn vs_live_status(p: BtPaneEntry) -> str {
+    if p.exited_banner { return "Exited" }
+    match p.vs_state {
+        .Some(.Idle) => "Idle",
+        .Some(.Working) => "Working",
+        .Some(.Waiting) => "Needs input",
+        .Some(.Done) => "Completed",
+        .Some(.Failed) => "Failed",
+        .Some(.Clear) | .None => if p.vs_agent.is_empty() { "Shell" } else { "Status unknown" },
+    }
+}
+
+priv fn vs_session_label(p: BtPaneEntry) -> str {
+    if !p.vs_session.is_empty() { return p.vs_session.clone() }
+    if !p.vs_agent.is_empty() { return p.vs_agent.clone() }
+    if !p.title.is_empty() && p.title != dm_DEFAULT_TITLE { return ch_sanitize_title(p.title) }
+    if (try std.text.rsplit_once(p.cwd, "/")).ok() is .Some(pair) && !pair.after.is_empty() { return ch_sanitize_title(pair.after) }
+    if p.vs_shell != "auto" { return p.vs_shell.clone() }
+    if !p.vs_distro.is_empty() { return p.vs_distro.clone() }
+    "WSL shell"
+}
+
+priv fn vs_tab_attention(m: BtWinModel, tab: LyTab) -> Option<str> {
+    for entry in m.panes {
+        if entry.vs_state is .Some(.Waiting) || entry.vs_state is .Some(.Failed) || entry.vs_state is .Some(.Done) {
+            if ly_find_pane_in_tab(tab, entry.id) is .Some(_) {
+                let label = if tab.title is .Some(title) { ch_sanitize_title(title) } else { vs_session_label(entry) }
+                return .Some(ch_truncate_utf8("${vs_live_status(entry)} · ${label}", CH_TAB_LABEL_CHARS))
+            }
+        }
+    }
+    .None
+}
+
+priv fn vs_attention(mut m: BtWinModel, pi: u64, ext: vt.OscExtEvent, now: u64) needs { ui.desktop.Host, std.Log } {
+    let .ProgramStatus { status: .Report { state, .. }, .. } = ext else { return }
+    if m.panes[pi].vs_state == .Some(state) { return }
+    if !(state is .Waiting | .Done | .Failed) { return }
+    if m.is_focused && ly_active_pane(m.ws) == .Some(m.panes[pi].id) { return }
+    if m.panes[pi].vs_notice_ns > 0 && now < m.panes[pi].vs_notice_ns.saturating_add(2_000_000_000u64) { return }
+    m.panes[pi].vs_notice_ns = now
+    let body = if state is .Waiting { "A session needs input" } else if state is .Failed { "A session reported failure" } else { "A task completed" }
+    dm_handle_osc_ext(.Notification { title: "Vesper", body }, mut m.panes[pi].notif_buf)
+}
+
+priv fn vs_decode_cwd(raw: str, windows: bool, host: str) -> Option<str> {
+    if windows && (raw.starts_with("file:///") || raw.starts_with("file://localhost/")) {
+        if bt_decode_osc7_cwd(raw, false, "") is .Some(path) && path.starts_with("/") { return .Some(path.clone()) }
+    }
+    bt_decode_osc7_cwd(raw, windows, host)
+}
+
+priv fn vs_is_prompt(s: VsStudio) -> bool { s.pending is .Some(_) }
+
+priv fn vs_start_width(cfg: BtConfig) -> f32 { if cfg.vs_mode == "studio" { 454.0 } else { 0.0 } }
+
+priv fn vs_footer_h(m: BtWinModel) -> f32 {
+    if m.is_quick || m.studio.mode == "void" || m.win_h < 190.0 { 0.0 } else { 31.0 }
+}
+
+priv fn vs_panel_width(m: BtWinModel) -> f32 {
+    if !m.studio.panel || m.studio.mode != "studio" || m.win_w < 160.0 || m.win_h < 170.0 { return 0.0 }
+    let wide = m.studio.image.width > 0 || m.studio.confirming || m.studio.last.action.starts_with("file.preview") || m.studio.tool is .Git | .Echo | .Pulse | .Windows
+    let desired = if wide { ch_clamp_f32(m.win_w * 0.43, 350.0, 700.0) } else { ch_clamp_f32(m.win_w * 0.24, 254.0, 344.0) }
+    if m.win_w < 520.0 { return std.f32.max(1.0, m.win_w - 2.0) }
+    std.f32.min(desired, m.win_w - 252.0)
+}
+
+priv fn vs_rail_width(m: BtWinModel) -> f32 {
+    if m.is_quick || m.studio.mode != "studio" || m.win_h < 365.0 || m.win_w - vs_panel_width(m) < 810.0 { return 0.0 }
+    193.0
+}
+
+priv fn vs_over_panel(m: BtWinModel, x: f32, y: f32) -> bool {
+    x < vs_panel_width(m) && y >= bt_chrome_bar_height(m) && y < m.win_h - vs_footer_h(m)
+}
+
+priv fn vs_chrome_hit(m: BtWinModel, x: f32, y: f32, bar: f32) -> bool {
+    y < bar || x < vs_panel_width(m) || x >= m.win_w - vs_rail_width(m) || y >= m.win_h - vs_footer_h(m)
+}
+
+priv fn vs_row_h(s: VsStudio) -> f32 {
+    if s.last.action == "file.list" || s.last.action == "file.hidden" || s.last.action.starts_with("file.expand") || s.last.action.starts_with("file.page") { return 31.0 }
+    if s.last.action.starts_with("file.preview") || s.last.action == "git.staged" || s.last.action == "git.unstaged" || s.last.action == "git.untracked" || s.last.action == "git.show" { 23.0 } else { 40.0 }
+}
+
+priv fn vs_visible(m: BtWinModel) -> u64 {
+    let room = m.win_h - vs_footer_h(m) - bt_chrome_bar_height(m) - 134.0
+    std.f32.max(1.0, room / vs_row_h(m.studio)).to_u64()
+}
+
+priv fn vs_refilter(mut s: VsStudio) {
+    s.matches.clear()
+    let q = std.text.ascii_lower_str(s.filter.trim())
+    for i in 0..s.rows.len() {
+        if q.is_empty() || vs_matches(s.rows[i].label, q) || vs_matches(s.rows[i].detail, q) { s.matches.push(i) }
+    }
+    s.first = 0
+    s.selected = 0
+}
+
+priv fn vs_matches(haystack: str, query: str) -> bool {
+    if query.is_empty() { return true }
+    let text = std.text.ascii_lower_str(haystack)
+    let j: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == query.byte(j) {
+            j += 1
+            if j == query.len() { return true }
+        }
+    }
+    false
+}
+
+priv fn vs_put(mut rows: Vec<VsRow>, label: str, detail: str, action: str, value: str) {
+    rows.push(VsRow { label: label.clone(), detail: detail.clone(), action: action.clone(), value: value.clone() })
+}
+
+priv fn vs_report(mut s: VsStudio, message: str) {
+    s.error = message.clone()
+    s.busy = false
+    s.modifying = false
+}
+
+priv fn vs_load_rows(mut s: VsStudio, move rows: Vec<VsRow>) {
+    s.rows = move rows
+    s.busy = false
+    s.modifying = false
+    s.error = ""
+    vs_refilter(mut s)
+}
+
+priv fn vs_copy_call(call: VsCall) -> VsCall {
+    VsCall { action: call.action.clone(), value: call.value.clone(), input: call.input.clone(), destructive: call.destructive }
+}
+
+priv fn vs_queue(mut s: VsStudio, move call: VsCall) {
+    if s.modifying { return }
+    s.generation += 1
+    s.busy = true
+    s.error = ""
+    s.modifying = call.destructive
+    if !call.destructive { s.last = vs_copy_call(call) }
+    s.request = .Some(move call)
+}

@@ -1,0 +1,140 @@
+namespace hostpulse
+
+@derive(Copy)
+@repr(transparent)
+priv struct WinPtr {
+    priv addr: u64,
+}
+
+priv shareable extern service Win {
+    @target(os: "windows")
+    priv fn times(mut idle: u64, mut kernel: u64, mut user: u64) -> i32 = "GetSystemTimes";
+    @target(os: "windows")
+    priv fn sleep(ms: u32) = "Sleep";
+    @target(os: "windows")
+    priv fn memory(@ptr mut data: [u64]) -> i32 = "GlobalMemoryStatusEx";
+    @target(os: "windows")
+    priv fn drives() -> u32 = "GetLogicalDrives";
+    @target(os: "windows")
+    priv fn drive_type(@ptr path: [u16]) -> u32 = "GetDriveTypeW";
+    @target(os: "windows")
+    priv fn space(@ptr path: [u16], mut available: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW";
+    @target(os: "windows")
+    priv fn stats(@ptr mut data: [u32]) -> u32 = "GetIpStatistics";
+    @target(os: "windows")
+    priv fn snapshot(flags: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot";
+    @target(os: "windows")
+    priv fn first(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32FirstW";
+    @target(os: "windows")
+    priv fn next(snapshot: u64, @ptr mut entry: [u32]) -> i32 = "Process32NextW";
+    @target(os: "windows")
+    priv fn pid() -> u32 = "GetCurrentProcessId";
+    @target(os: "windows")
+    priv fn open(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
+    @target(os: "windows")
+    priv fn close(handle: u64) -> i32 = "CloseHandle";
+    @target(os: "windows")
+    priv fn usage(handle: u64, @ptr mut data: [u64], size: u32) -> i32 = "K32GetProcessMemoryInfo";
+    @target(os: "windows")
+    priv fn created(handle: u64, mut start: u64, mut end: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes";
+    @target(os: "windows")
+    priv fn image(handle: u64, flags: u32, @ptr mut path: [u16], mut size: u32) -> i32 = "QueryFullProcessImageNameW";
+    @target(os: "windows")
+    priv fn windows(@ptr mut path: [u16], size: u32) -> u32 = "GetWindowsDirectoryW";
+    @target(os: "windows")
+    priv fn critical(handle: u64, mut critical: i32) -> i32 = "IsProcessCritical";
+    @target(os: "windows")
+    priv fn token(handle: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken";
+    @target(os: "windows")
+    priv fn info(token: u64, kind: u32, @ptr mut data: [u64], size: u32, mut used: u32) -> i32 = "GetTokenInformation";
+    @target(os: "windows")
+    priv fn well_known(sid: u64, kind: u32) -> i32 = "IsWellKnownSid";
+    @target(os: "windows")
+    priv fn equal(a: u64, b: u64) -> i32 = "EqualSid";
+    @target(os: "windows")
+    priv fn terminate(handle: Option<WinPtr>, code: u32) -> i32 = "TerminateProcess";
+    @target(os: "windows")
+    priv fn wait(handle: u64, timeout: u32) -> u32 = "WaitForSingleObject";
+}
+
+priv fn meter(mut out: std.text.Builder, name: str, used: u64, total: u64) {
+    let pct = used * 100u64 / total
+    note(mut out, "meter", name, "${pct}%")
+}
+
+@derive(Copy)
+priv struct CpuTimes {
+    valid: bool = false,
+    idle: u64 = 0,
+    kernel: u64 = 0,
+    user: u64 = 0,
+}
+
+priv fn overview_with_prev(mut out: std.text.Builder, mut prev: CpuTimes) needs { Win } {
+    if !(std.os.target() is .Windows) { return }
+    let i = 0u64
+    let k = 0u64
+    let u = 0u64
+    let i2 = 0u64
+    let k2 = 0u64
+    let u2 = 0u64
+    let ok = false
+    if prev.valid && Win.times(mut i2, mut k2, mut u2) != 0 && k2 + u2 > prev.kernel + prev.user && i2 >= prev.idle {
+        i = prev.idle
+        k = prev.kernel
+        u = prev.user
+        prev = CpuTimes { valid: true, idle: i2, kernel: k2, user: u2 }
+        ok = true
+    } else {
+        let sampled = Win.times(mut i, mut k, mut u)
+        Win.sleep(200u32)
+        if sampled != 0 && Win.times(mut i2, mut k2, mut u2) != 0 {
+            prev = CpuTimes { valid: true, idle: i2, kernel: k2, user: u2 }
+            ok = true
+        }
+    }
+    // Kernel time includes idle time.
+    if ok && k2 + u2 > k + u && i2 >= i && i2 - i <= k2 + u2 - k - u {
+        let total = k2 + u2 - k - u
+        meter(mut out, "CPU", total - (i2 - i), total)
+    } else {
+        note(mut out, "error", "CPU", "Sample unavailable")
+    }
+    let mem = slots(8u64)
+    mem[0] = 64u64 // MEMORYSTATUSEX.dwLength
+    if Win.memory(mut mem) != 0 && mem[1] > 0u64 {
+        meter(mut out, "Memory", mem[1] - mem[2], mem[1])
+        note(mut out, "info", "Physical memory", "${mem[2] / 1048576u64} of ${mem[1] / 1048576u64} MiB available")
+    } else {
+        note(mut out, "error", "Memory", "Unavailable")
+    }
+    let mask = Win.drives()
+    let found = false
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for n in 0u32..26u32 {
+        if (mask & (1u32 << n)) == 0u32 { continue }
+        let index = n.to_u64()
+        let drive = letters[index..index + 1u64]
+        let path = std.sys.utf8_to_utf16_nul("${drive}:\\")
+        if Win.drive_type(path.view_of()) != 3u32 { continue }
+        found = true
+        let avail = 0u64
+        let total = 0u64
+        let free = 0u64
+        if Win.space(path.view_of(), mut avail, mut total, mut free) != 0 && total >= 1024u64 && avail <= total {
+            meter(mut out, "Disk ${drive}:", (total - avail) / 1024u64, total / 1024u64)
+            note(mut out, "info", "${drive}: space", "${avail / 1048576u64} of ${total / 1048576u64} MiB available")
+        } else {
+            note(mut out, "error", "Disk ${drive}:", "Unavailable")
+        }
+    }
+    if !found { note(mut out, "error", "Disk", "No fixed drives found") }
+    // MIB_IPSTATS: dwInReceives, dwOutRequests.
+    let stats = words(23u64)
+    if Win.stats(mut stats) == 0u32 {
+        note(mut out, "info", "IPv4 packets", "${stats[2]} received · ${stats[9]} outbound requests")
+    } else {
+        note(mut out, "error", "Network", "IPv4 counters unavailable")
+    }
+}
+

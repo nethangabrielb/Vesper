@@ -1,0 +1,63 @@
+namespace hostpulse
+
+priv fn field(s: str) -> str {
+    if !s.contains("%") && !s.contains("\n") && !s.contains("\r") && !s.contains("\t") { return s.clone() }
+    std.text.replace(std.text.replace(std.text.replace(std.text.replace(s, "%", "%25"), "\t", "%09"), "\r", "%0D"), "\n", "%0A")
+}
+
+priv fn row(mut out: std.text.Builder, kind: str, label: str, detail: str, action: str, value: str) {
+    out.push_line("${kind}\t${field(label)}\t${field(detail)}\t${field(action)}\t${field(value)}")
+}
+
+priv fn note(mut out: std.text.Builder, kind: str, label: str, detail: str) {
+    row(mut out, kind, label, detail, "", "")
+}
+
+priv fn words(n: u64) -> Vec<u32> {
+    let data = Vec.with_capacity<u32>(n)
+    for _ in 0u64..n { data.push(0u32) }
+    data
+}
+
+priv fn wide(n: u64) -> Vec<u16> {
+    let data = Vec.with_capacity<u16>(n)
+    for _ in 0u64..n { data.push(0u16) }
+    data
+}
+
+priv fn slots(n: u64) -> Vec<u64> {
+    let data = Vec.with_capacity<u64>(n)
+    for _ in 0u64..n { data.push(0u64) }
+    data
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { Win, std.sys.Stdio } {
+    let out = std.text.Builder.new()
+    out.push_line("vesper1\t\t")
+    if !(std.os.target() is .Windows) {
+        note(mut out, "error", "Windows host unavailable", "Run vesper-pulse.exe on Windows")
+    } else if args.len() < 1u64 || args.len() > 2u64 {
+        note(mut out, "error", "Usage", "vesper-pulse.exe <action> <value>")
+    } else {
+        row(mut out, "action", "Windows overview", "Refresh sample", "win.overview", "")
+        row(mut out, "action", "Windows processes", "By working set", "win.processes", "")
+        if args[0] == "win.overview" {
+            let prev = CpuTimes {}
+            overview_with_prev(mut out, mut prev)
+        } else if args[0] == "win.processes" {
+            processes(mut out)
+        } else if args[0] == "win.terminate" && args.len() == 2u64 {
+            stop(mut out, args[1])
+        } else {
+            note(mut out, "error", "Invalid request", "Unknown action or missing value")
+        }
+    }
+    if (try std.sys.Stdio.write_out_or_broken_pipe(out.finish())) is .Err(_) { return 1u8 }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { Win, std.sys.SystemEnv, std.sys.SystemStdio, std.os.Libc } {
+        run(std.os.args())
+    }
+}

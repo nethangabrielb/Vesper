@@ -1,0 +1,283 @@
+namespace bterm
+
+priv fn vs_ask(mut s: VsStudio, label: str, detail: str, move call: VsCall, confirm: bool) {
+    s.prompt = label.clone()
+    s.hint = detail.clone()
+    s.pending = .Some(move call)
+    s.confirming = confirm
+    s.editing = true
+    s.filter = ""
+    s.error = ""
+}
+
+priv fn vs_cancel(mut app: BtApp, id: u64, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if app.wins[w].model.studio.relay is .Some(r) { vs_relay_answer(app.cfg_store.path, r, false, "Declined") }
+    app.wins[w].model.studio.relay = .None
+    vs_discard(mut app.wins[w])
+    vs_refilter(mut app.wins[w].model.studio)
+    if app.wins[w].model.studio.rows.len() == 0 { app.wins[w].model.studio.panel = false }
+    bt_sync_window_layout(mut app, id, mux, now, false)
+}
+
+priv fn vs_show(mut app: BtApp, id: u64, target: VsTool, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    vs_open_tool(mut app, w, target, true, now)
+    bt_sync_window_layout(mut app, id, mux, now, false)
+}
+
+priv fn vs_launch_tab(mut app: BtApp, id: u64, move profile: VsLaunch, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    app.wins[w].model.studio.editing = false
+    app.vs_launch = .Some(move profile)
+    bt_exec_new_tab(mut app, id, mux, now)
+    app.vs_launch = .None
+}
+
+priv fn vs_launch_action(mut app: BtApp, id: u64, action: str, value: str, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    let p = vs_current_profile(app.wins[w].model)
+    p.cwd = bt_focused_cwd(app, id)
+    match action {
+        "host.cd" => p.cwd = value.clone(),
+        "host.edit" => { p.mode = "editor"; p.args.push(value.clone()) }
+        "host.external" => { p.mode = "exec"; p.args = ["xdg-open", value.clone()] }
+        "host.launch" => {
+            if !app.wins[w].model.studio.saved_cwd.is_empty() { p.cwd = app.wins[w].model.studio.saved_cwd.clone() }
+            p.args = vs_profile_words(value)
+            if p.args.len() == 0 || p.args[0].is_empty() || p.args[0].starts_with("-") { vs_report(mut app.wins[w].model.studio, "Invalid command or quoting"); return }
+            p.mode = "agent"
+        }
+        "host.persist" => {
+            if !st_identifier(value, false) || value.len() > 96 { vs_report(mut app.wins[w].model.studio, "Use letters, numbers, - or _"); return }
+            p.mode = "persist"
+            p.args = [value.clone()]
+        }
+        "host.distro" => { p.distro = value.clone(); p.cwd = ""; p.user = ""; p.shell = "auto" }
+        "host.user" => {
+            if !st_identifier(value, false) { vs_report(mut app.wins[w].model.studio, "Invalid Linux username"); return }
+            p.user = value.clone()
+            p.cwd = ""
+        }
+        "host.shell" => p.shell = value.clone(),
+        _ => return,
+    }
+    vs_launch_tab(mut app, id, move p, mux, now)
+}
+
+priv fn vs_image_path(distro: str, linux: str) -> Option<str> {
+    if !st_identifier(distro, true) || !linux.starts_with("/") || linux.contains("\\") || linux.contains(":") { return .None }
+    for component in linux.split("/") {
+        if component == ".." || component == "." || component.ends_with(".") || component.ends_with(" ") { return .None }
+    }
+    let path = std.text.replace(linux, "/", "\\")
+    .Some("\\\\wsl.localhost\\${distro}${path}")
+}
+
+priv fn vs_run_action(mut app: BtApp, id: u64, move call: VsCall, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    let a = call.action.clone()
+    let v = if call.input.is_empty() { call.value.clone() } else { call.input.clone() }
+    app.wins[w].model.dirty = true
+    match a {
+        "host.tree" => {
+            if vs_tree_toggle(mut app.wins[w].model.studio.tree, v) is .Some(request) {
+                vs_queue(mut app.wins[w].model.studio, move request)
+            } else {
+                let rows = vs_tree_rows(app.wins[w].model.studio.tree)
+                vs_load_rows(mut app.wins[w].model.studio, move rows)
+            }
+        }
+        "host.insert" => {
+            if v.is_empty() || !cfg_single_line(v) || v.contains("\u{1B}") { vs_report(mut app.wins[w].model.studio, "Cannot insert control characters"); return }
+            app.wins[w].model.studio.editing = false
+            let text = if app.wins[w].model.studio.tool == .Echo { v.clone() } else { std.text.concat("'", std.text.concat(std.text.replace(v, "'", "'\\''"), "'")) }
+            bt_send_focused_input(mut app, id, ui.terminal.PaneInput.Paste(text), mux, now)
+        }
+        "host.edit" | "host.external" | "host.launch" | "host.persist" | "host.distro" | "host.user" | "host.cd" | "host.shell" => vs_launch_action(mut app, id, a, v, mux, now),
+        "host.agent" => {
+            vs_show(mut app, id, .Agents, mux, now)
+            app.wins[w].model.studio.saved_cwd = v.clone()
+        }
+        "host.sessions" => vs_show(mut app, id, .Sessions, mux, now),
+        "host.projects" => vs_show(mut app, id, .Projects, mux, now),
+        "host.windows" => vs_show(mut app, id, .Windows, mux, now),
+        "host.linux" => vs_show(mut app, id, .Pulse, mux, now),
+        "host.profiles" => vs_show(mut app, id, .Profiles, mux, now),
+        "host.settings" => bt_exec_action(mut app, id, .OpenSettings, mux, now),
+        "host.toggle" => {
+            vs_toggle(mut app, id, v, now)
+            vs_show(mut app, id, .Preferences, mux, now)
+        }
+        "host.cursor" => {
+            if v != "bar" && v != "block" && v != "underline" { return }
+            if cio_save_field(mut app.cfg_store, app.cfg, "vs_cursor", v, true) is .Err(err) { bt_set_toast(mut app, id, err, now); return }
+            app.cfg.vs_cursor = v.clone()
+            bt_sync_config_meta(mut app)
+            vs_show(mut app, id, .Preferences, mux, now)
+            bt_set_toast(mut app, id, "Cursor saved for new terminals", now)
+        }
+        "host.defaultDistro" | "host.defaultShell" | "host.mode" => {
+            let key = if a == "host.defaultDistro" { "vs_distro" } else if a == "host.defaultShell" { "vs_shell" } else { "vs_mode" }
+            if (key == "vs_distro" && !st_identifier(v, true)) || (key == "vs_shell" && v != "auto" && v != "bash" && v != "fish" && v != "zsh") {
+                vs_report(mut app.wins[w].model.studio, "Invalid default profile"); return
+            }
+            if cio_save_field(mut app.cfg_store, app.cfg, key, v, true) is .Err(err) { bt_set_toast(mut app, id, err, now); return }
+            if key == "vs_distro" { app.cfg.vs_distro = v.clone() } else if key == "vs_shell" { app.cfg.vs_shell = v.clone() } else { app.cfg.vs_mode = v.clone() }
+            bt_sync_config_meta(mut app)
+            bt_set_toast(mut app, id, "Default saved for new windows", now)
+        }
+        "host.image" => {
+            if vs_image_path(app.wins[w].model.studio.distro, v) is .Some(path) {
+                match vs_load_image(path, mut app.wins[w].sh) {
+                    .Ok(img) => {
+                        vs_release_image(mut app.wins[w].model.studio.image, mut app.wins[w].sh)
+                        app.wins[w].model.studio.image = move img
+                    }
+                    .Err(reason) => bt_set_toast(mut app, id, reason, now),
+                }
+            } else { bt_set_toast(mut app, id, "Image path unavailable", now) }
+        }
+        "host.focus" => { if dm_parse_u64(v) is .Some(target) { vs_focus_session(mut app, id, target, mux, now) } }
+        "host.restore" => vs_restore(mut app, id, v, mux, now),
+        "host.save" => {
+            if v == "latest" { bt_set_toast(mut app, id, "That snapshot name is reserved", now); return }
+            match st_save(app.cfg_store.path, v, app.wins[w].model) {
+                .Ok(()) => { vs_show(mut app, id, .Projects, mux, now); bt_set_toast(mut app, id, "Saved project layout", now) }
+                .Err(reason) => bt_set_toast(mut app, id, reason, now),
+            }
+        }
+        "" => {}
+        _ => {
+            if a.starts_with("git.") { app.wins[w].model.studio.tool = .Git }
+            if a.starts_with("file.") { app.wins[w].model.studio.tool = .Files }
+            if a.starts_with("file.") || a.starts_with("git.") || a.starts_with("pulse.") || a.starts_with("win.") || a.starts_with("echo.") {
+                vs_queue(mut app.wins[w].model.studio, move call)
+            }
+        }
+    }
+    bt_sync_window_layout(mut app, id, mux, now, false)
+}
+
+priv fn vs_choose(mut app: BtApp, id: u64, idx: u64, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if idx >= app.wins[w].model.studio.rows.len() || vs_is_prompt(app.wins[w].model.studio) || app.wins[w].model.studio.modifying { return }
+    let row = app.wins[w].model.studio.rows[idx]
+    let op = row.action.clone()
+    let value = row.value.clone()
+    let title = row.label.clone()
+    let detail = row.detail.clone()
+    if op.is_empty() { return }
+    app.wins[w].model.studio.filter = ""
+    app.wins[w].model.studio.editing = true
+    app.wins[w].model.dirty = true
+    if op.starts_with("ask:") || op.starts_with("confirm:") || op == "host.external" {
+        let prompt = op.starts_with("ask:")
+        let start: u64 = if prompt { 4 } else if op == "host.external" { 0 } else { 8 }
+        let call = VsCall { action: op[start..op.len()].clone(), value: value.clone(), destructive: !prompt }
+        let hint = if prompt { detail.clone() } else if op == "confirm:host.toggle" { "Applies to the local configuration. Each MCP operation needs separate approval." } else if detail.is_empty() { vs_text(value) } else { detail.clone() }
+        vs_ask(mut app.wins[w].model.studio, title, hint, move call, !prompt)
+        return
+    }
+    vs_run_action(mut app, id, VsCall { action: op, value }, mux, now)
+}
+
+priv fn vs_submit(mut app: BtApp, id: u64, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if !vs_is_prompt(app.wins[w].model.studio) {
+        let selected = app.wins[w].model.studio.selected
+        if selected < app.wins[w].model.studio.matches.len() {
+            let idx = app.wins[w].model.studio.matches[selected]
+            vs_choose(mut app, id, idx, mux, now)
+        }
+        return
+    }
+    if !app.wins[w].model.studio.confirming && app.wins[w].model.studio.filter.trim().is_empty() { return }
+    let .Some(call) = std.mem.replace(mut app.wins[w].model.studio.pending, Option.None) else { return }
+    let confirm = app.wins[w].model.studio.confirming
+    if !confirm { call.input = app.wins[w].model.studio.filter.clone() }
+    app.wins[w].model.studio.confirming = false
+    app.wins[w].model.studio.prompt = ""
+    app.wins[w].model.studio.hint = ""
+    app.wins[w].model.studio.filter = ""
+    app.wins[w].model.dirty = true
+    if std.mem.replace(mut app.wins[w].model.studio.relay, Option.None) is .Some(r) {
+        vs_approve(mut app, id, r, mux, now)
+        return
+    }
+    if call.action == "host.save" && !confirm {
+        let names = st_list(app.cfg_store.path)
+        for n in names {
+            if std.text.eq_ignore_ascii_case(n, call.input) {
+                vs_ask(mut app.wins[w].model.studio, "Replace saved layout?", n, move call, true)
+                return
+            }
+        }
+    }
+    vs_refilter(mut app.wins[w].model.studio)
+    vs_run_action(mut app, id, move call, mux, now)
+}
+
+priv fn vs_input_text(mut win: BtWin, text: str) {
+    if win.model.studio.confirming || text.is_empty() || text.len() > 4096 || win.model.studio.filter.len() + text.len() > 4096 { return }
+    if !cfg_single_line(text) { return }
+    win.model.studio.filter.push(text)
+    if !vs_is_prompt(win.model.studio) { vs_refilter(mut win.model.studio) }
+    win.model.dirty = true
+}
+
+priv fn vs_keyboard(mut app: BtApp, id: u64, ev: ui.engine.HostEvent, ime: str, mux: view BtMux, now: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return false }
+    let key = ev.kind == ui.engine.EV_KEY
+    if app.wins[w].model.studio.passthrough {
+        if key && km_match_event_full(app.keymap, ev, app.platform) is .Matched(.Studio(.Passthrough)) {
+            vs_tool(mut app, id, .Passthrough, mux, now)
+            return true
+        }
+        return false
+    }
+    if !app.wins[w].model.studio.editing || vs_panel_width(app.wins[w].model) == 0.0 { return false }
+    if ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_PREEDIT { return true }
+    let mods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+    if ev.kind == ui.engine.EV_COMMIT { vs_input_text(mut app.wins[w], ime); return true }
+    if ev.kind == ui.engine.EV_TEXT {
+        if !mods.ctrl && !mods.super_key && ev.b >= 32 && ev.b != 127 && ev.b <= 0x10FFFF && !(ev.b >= 0xD800 && ev.b <= 0xDFFF) && !(ev.b >= 0xF700 && ev.b <= 0xF8FF) {
+            vs_input_text(mut app.wins[w], std.text.from_scalar(ev.b.to_u32()))
+        }
+        return true
+    }
+    if !key { return false }
+    if ev.a == ui.engine.HOST_KEY_ESCAPE {
+        if vs_is_prompt(app.wins[w].model.studio) || app.wins[w].model.studio.image.width > 0 { vs_close_panel(mut app, id, mux, now) }
+        else { app.wins[w].model.studio.editing = false; app.wins[w].model.dirty = true }
+        return true
+    }
+    if ev.a == ui.engine.HOST_KEY_ENTER {
+        if (ev.mods & ui.engine.MOD_REPEAT) == 0 && !app.wins[w].model.studio.confirming { vs_submit(mut app, id, mux, now) }
+        else if (ev.mods & ui.engine.MOD_REPEAT) == 0 && mods.ctrl { vs_submit(mut app, id, mux, now) }
+        return true
+    }
+    if mods.ctrl || mods.super_key || mods.alt {
+        if mods.ctrl && km_normalize_host_key(ev.a, mods) == .Some(118i32) {
+            if app.wins[w].sh.clipboard_read() is .Some(text) { vs_input_text(mut app.wins[w], text) }
+            return true
+        }
+        if vs_is_prompt(app.wins[w].model.studio) { return true }
+        if km_match_event_full(app.keymap, ev, app.platform) is .Matched(_) { return false }
+        return true
+    }
+    if app.wins[w].model.studio.confirming { return true }
+    if ev.a == ui.engine.HOST_KEY_BACKSPACE {
+        let next = bt_pop_utf8_scalar(app.wins[w].model.studio.filter)
+        app.wins[w].model.studio.filter = move next
+        if !vs_is_prompt(app.wins[w].model.studio) { vs_refilter(mut app.wins[w].model.studio) }
+        app.wins[w].model.dirty = true
+    } else if ev.a == ui.engine.HOST_KEY_SPACE { vs_input_text(mut app.wins[w], " ") }
+    else if !vs_is_prompt(app.wins[w].model.studio) {
+        if ev.a == ui.engine.HOST_KEY_UP { vs_step(mut app, id, -1) }
+        else if ev.a == ui.engine.HOST_KEY_DOWN { vs_step(mut app, id, 1) }
+        else if ev.a == ui.engine.HOST_KEY_PAGE_UP { vs_step(mut app, id, -8) }
+        else if ev.a == ui.engine.HOST_KEY_PAGE_DOWN { vs_step(mut app, id, 8) }
+    }
+    true
+}

@@ -1,0 +1,69 @@
+namespace bterm
+
+priv fn tree_listing(path: str, parent: str, hidden: bool) -> Vec<VsRow> {
+    let list = if hidden { "file.hidden" } else { "file.list" }
+    let rows: Vec<VsRow> = [VsRow { kind: "section", label: "Files", detail: path.clone() }]
+    if path != "/" { rows.push(VsRow { kind: "dir", label: "..", action: list.clone(), value: parent.clone() }) }
+    rows.push(VsRow { label: "Find files recursively", action: if hidden { "ask:file.findHidden" } else { "ask:file.find" }, value: path.clone() })
+    rows.push(VsRow { label: "Open shell here", action: "host.cd", value: path.clone() })
+    rows
+}
+
+priv fn tree_child(mut page: Vec<VsRow>, path: str) {
+    page.push(VsRow { kind: "dir", label: path.clone(), action: "file.list", value: path.clone() })
+}
+
+test "Tree collapse removes descendants but not similarly named siblings" {
+    let tree = VsTree {}
+    let root = tree_listing("/", "", false)
+    tree_child(mut root, "/a")
+    tree_child(mut root, "/ab")
+    let first = vs_tree_reply(mut tree, "file.list", move root)
+    assert first[2].action == "host.tree" && first[2].value == "/a"
+    let .Some(call) = vs_tree_toggle(mut tree, "/a") else { assert false; return }
+    assert call.action == "file.expand" && call.value == "/a"
+    let child = tree_listing("/a", "/", false)
+    tree_child(mut child, "/a/b")
+    let _ = vs_tree_reply(mut tree, "file.expand", move child)
+    let deep = tree_listing("/a/b", "/a", false)
+    deep.push(VsRow { kind: "file", label: "main", detail: " M", action: "file.preview", value: "/a/b/main" })
+    let _ = vs_tree_reply(mut tree, "file.expand", move deep)
+    let rows = vs_tree_reply(mut tree, "file.expand", tree_listing("/ab", "/", false))
+    assert rows[4].kind == "dirOpen" && rows[4].depth == 1
+    assert rows[6].action == "file.preview" && rows[6].depth == 2 && rows[6].detail.starts_with(" M")
+    assert vs_tree_toggle(mut tree, "/a") is .None
+    let collapsed = vs_tree_rows(tree)
+    assert collapsed[2].kind == "dir" && collapsed[3].kind == "dirOpen" && collapsed[3].value == "/ab"
+    let late = vs_tree_reply(mut tree, "file.expand", tree_listing("/a/b", "/a", false))
+    assert late[2].kind == "dir" && late[3].value == "/ab"
+}
+
+test "Tree hidden page, focus, management and preview return preserve the owning directory" {
+    let tree = VsTree {}
+    let root = tree_listing("/src", "/", true)
+    tree_child(mut root, "/src/.a:b")
+    let _ = vs_tree_reply(mut tree, "file.hidden", move root)
+    let .Some(call) = vs_tree_toggle(mut tree, "/src/.a:b") else { assert false; return }
+    assert call.action == "file.expandHidden"
+    let child = tree_listing(call.value, "/src", true)
+    child.push(VsRow { label: "Next page", action: "file.pageHidden", value: "1:/src/.a:b" })
+    let first = vs_tree_reply(mut tree, call.action, move child)
+    assert first[5].depth == 1 && first[5].value == "1:/src/.a:b"
+    let next = tree_listing(call.value, "/src", true)
+    next.push(VsRow { kind: "file", label: ".env", action: "file.previewHidden", value: "/src/.a:b/.env" })
+    let page = vs_tree_reply(mut tree, "file.pageHidden", move next)
+    assert page[0].detail == "/src" && page[5].action == "file.previewHidden"
+    let close = vs_tree_reply(mut tree, "file.hidden", tree_listing(call.value, "/src", true))
+    assert close[3].kind == "dirOpen" && close[0].detail == "/src"
+    assert vs_tree_toggle(mut tree, close[4].value) is .None
+    let focus = vs_tree_rows(tree)
+    assert focus[0].detail == "/src/.a:b" && focus[1].action == "host.tree"
+    assert vs_tree_toggle(mut tree, focus[2].value) is .None
+    let menu = vs_tree_rows(tree)
+    assert menu[4].action == "host.cd" && menu[4].value == "/src/.a:b"
+    assert vs_tree_toggle(mut tree, focus[1].value) is .None
+    let back = vs_tree_rows(tree)
+    assert back[0].detail == "/src" && back[3].kind == "dirOpen"
+    let visible = vs_tree_reply(mut tree, "file.list", tree_listing("/src", "/", false))
+    assert visible.len() == 3 && visible[1].action == "file.list"
+}

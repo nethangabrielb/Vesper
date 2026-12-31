@@ -1,0 +1,619 @@
+/// Unified priority-laned WSL2 multiplexer (`vesper-pty --mux <shell_dir> <bridge_bin>`).
+/// Multiplexes up to 64+ Linux PTYs and warm `vesper-bridge --server` RPCs over ONE stdin/stdout
+/// pipe pair with strict 3-lane priority scheduling and zero-poll `poll(..., -1)` idle wait.
+///
+/// Frame wire format (8-byte header + payload):
+///   `[lane: u8][kind: u8][stream_id: u16_le][len: u32_le][payload...]`
+///
+/// Client -> Muxd (`kind`):
+///   1 = OPEN_PANE  : `[rows: u16_le][cols: u16_le][cwd\0prog\0arg0\0...]`
+///   2 = DATA       : raw stdin bytes for `stream_id`
+///   3 = RESIZE     : `[rows: u16_le][cols: u16_le][xpixel: u16_le][ypixel: u16_le]`
+///   4 = CLOSE_PANE : `[force: u8]`
+///   5 = SET_ACTIVE : promotes `stream_id` to Lane 0
+///   6 = CREDIT     : `[bytes: u32_le]` replenishes background pane flow-control window
+///   7 = RPC_REQ    : `[cwd\0pane_key\0action\0value\0input]` (`stream_id` = `req_id`)
+///   8 = RPC_CANCEL : marks `req_id` canceled (drops late reply)
+///
+/// Muxd -> Client (`kind`):
+///   10 = OPEN_OK   : `[pid: u32_le]` (Lane 0)
+///   11 = OPEN_ERR  : UTF-8 error message (Lane 0)
+///   12 = DATA      : raw PTY output (Lane 0 if active, Lane 1 if background)
+///   13 = EXIT      : `[kind: u8][code: u32_le]` (Lane 0)
+///   14 = RPC_RES   : `vesper1` reply bytes (Lane 2)
+namespace guestpty
+
+priv const MUX_HDR_BYTES: u64 = 8u64
+priv const MUX_MAX_FRAME_LEN: u64 = 4_194_304u64
+priv const MUX_INIT_BG_CREDIT: u64 = 65_536u64
+priv const MUX_MAX_TX_PER_PANE: u64 = 4_194_304u64
+priv const MUX_MAX_PANES: u64 = 128u64
+
+priv const MUX_CMD_OPEN_PANE: u8 = 1u8
+priv const MUX_CMD_DATA: u8 = 2u8
+priv const MUX_CMD_RESIZE: u8 = 3u8
+priv const MUX_CMD_CLOSE_PANE: u8 = 4u8
+priv const MUX_CMD_SET_ACTIVE: u8 = 5u8
+priv const MUX_CMD_CREDIT: u8 = 6u8
+priv const MUX_CMD_RPC_REQ: u8 = 7u8
+priv const MUX_CMD_RPC_CANCEL: u8 = 8u8
+
+priv const MUX_EV_OPEN_OK: u8 = 10u8
+priv const MUX_EV_OPEN_ERR: u8 = 11u8
+priv const MUX_EV_DATA: u8 = 12u8
+priv const MUX_EV_EXIT: u8 = 13u8
+priv const MUX_EV_RPC_RES: u8 = 14u8
+
+priv struct MuxPane {
+    id: u16,
+    child: pty.Pty,
+    master: i32,
+    pidfd: i32,
+    pane_key: str,
+    tx_buf: std.bytes.Bytes,
+    tx_off: u64,
+    credit: u64,
+    reaped: bool,
+    eof: bool,
+    closing_ns: u64,
+}
+
+priv struct MuxFrame {
+    data: std.bytes.Bytes,
+    off: u64,
+}
+
+priv fn mux_make_frame(lane: u8, kind: u8, stream_id: u16, payload: [u8]) -> MuxFrame {
+    let buf = std.bytes.Bytes.with_capacity(MUX_HDR_BYTES + payload.len())
+    let hdr: [u8; 8] = [0u8; 8]
+    hdr[0] = lane
+    hdr[1] = kind
+    std.bytes.store_u16_le_slice(mut hdr[0u64..8u64], 2u64, stream_id)
+    std.bytes.store_u32_le_slice(mut hdr[0u64..8u64], 4u64, payload.len().to_u32())
+    buf.push_bytes(hdr[0u64..8u64])
+    if payload.len() > 0u64 {
+        buf.push_bytes(payload)
+    }
+    MuxFrame { data: move buf, off: 0u64 }
+}
+
+priv fn mux_push_lane(
+    mut q0: Vec<MuxFrame>,
+    mut q1: Vec<MuxFrame>,
+    mut q2: Vec<MuxFrame>,
+    lane: u8,
+    kind: u8,
+    stream_id: u16,
+    payload: [u8],
+) {
+    let f = mux_make_frame(lane, kind, stream_id, payload)
+    if lane == 0u8 {
+        q0.push(move f)
+    } else if lane == 1u8 {
+        q1.push(move f)
+    } else {
+        q2.push(move f)
+    }
+}
+
+priv fn mux_find_pane(panes: Vec<MuxPane>, id: u16) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < panes.len() {
+        if panes[i].id == id { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn mux_encode_exit(st: pty.ExitStatus) -> [u8; 5] {
+    let out: [u8; 5] = [0u8; 5]
+    match st {
+        .Exited(code) => {
+            out[0] = 1u8
+            std.bytes.store_u32_le_slice(mut out[0u64..5u64], 1u64, code)
+        }
+        .Signaled(sig) => {
+            out[0] = 2u8
+            std.bytes.store_u32_le_slice(mut out[0u64..5u64], 1u64, sig)
+        }
+        .Unknown => {}
+    }
+    out
+}
+
+priv fn mux_close_pane_idx(
+    mut panes: Vec<MuxPane>,
+    idx: u64,
+    force: bool,
+    emit_exit: bool,
+    mut q0: Vec<MuxFrame>,
+    mut q1: Vec<MuxFrame>,
+    mut q2: Vec<MuxFrame>,
+) needs { std.os.Libc, pty.PtySys, GuestPidfdSys, std.sys.Fs, std.sys.Env } {
+    if panes.try_remove(idx) is .Some(pane) {
+        let MuxPane { id, child, pidfd, pane_key, .. } = move pane
+        gp_close_fd(pidfd)
+        let st = if force { pty.Pty.kill_and_close(move child) } else { pty.Pty.close(move child) }
+        if !pane_key.is_empty() {
+            gp_cleanup_pane_markers(pane_key)
+        }
+        if emit_exit {
+            let body = mux_encode_exit(st)
+            mux_push_lane(mut q0, mut q1, mut q2, 0u8, MUX_EV_EXIT, id, body[0u64..5u64])
+        }
+    }
+}
+
+priv fn mux_handle_open(
+    stream_id: u16,
+    payload: [u8],
+    mut panes: Vec<MuxPane>,
+    mut q0: Vec<MuxFrame>,
+    mut q1: Vec<MuxFrame>,
+    mut q2: Vec<MuxFrame>,
+) needs { std.os.Libc, pty.PtySys, GuestPidfdSys, std.sys.Fs, std.sys.Env } {
+    if panes.len() >= MUX_MAX_PANES || payload.len() < 5u64 {
+        let msg: [u8] = b"pane limit or invalid open payload"
+        mux_push_lane(mut q0, mut q1, mut q2, 0u8, MUX_EV_OPEN_ERR, stream_id, msg)
+        return
+    }
+    if mux_find_pane(panes, stream_id) is .Some(existing) {
+        mux_close_pane_idx(mut panes, existing, true, false, mut q0, mut q1, mut q2)
+    }
+    let rows = std.bytes.load_u16_le(payload, 0u64)
+    let cols = std.bytes.load_u16_le(payload, 2u64)
+    if rows == 0u16 || cols == 0u16 {
+        let msg: [u8] = b"invalid grid size"
+        mux_push_lane(mut q0, mut q1, mut q2, 0u8, MUX_EV_OPEN_ERR, stream_id, msg)
+        return
+    }
+    let rest = std.text.from_utf8_lossy(payload[4u64..payload.len()])
+    let parts = rest.split("\0")
+    if parts.len() < 2u64 || parts[1].is_empty() {
+        let msg: [u8] = b"missing command"
+        mux_push_lane(mut q0, mut q1, mut q2, 0u8, MUX_EV_OPEN_ERR, stream_id, msg)
+        return
+    }
+    let cwd = parts[0]
+    let prog = parts[1]
+    let pargs: Vec<str> = Vec.with_capacity<str>(if parts.len() > 2u64 { parts.len() - 2u64 } else { 0u64 })
+    let ai: u64 = 2u64
+    while ai < parts.len() {
+        pargs.push(parts[ai].clone())
+        ai += 1u64
+    }
+    let pane_key = gp_extract_pane_key(prog, pargs.view_of())
+    let env_set: Vec<(str, str)> = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
+    if !pane_key.is_empty() {
+        env_set.push(("VESPER_PTY_CLEANUP", "1"))
+    }
+    let options = pty.SpawnOptions {
+        cwd: if cwd.is_empty() || cwd == "~" { "" } else { cwd.clone() },
+        size: pty.WinSize.new(rows, cols),
+        env: .Overlay { set: move env_set },
+    }
+    let opened = try pty.Pty.spawn(prog, pargs.view_of(), options)
+    match move opened {
+        .Err(err) => {
+            let em = std.sys.IoKind.message(err.kind)
+            let eb: [u8] = em
+            mux_push_lane(mut q0, mut q1, mut q2, 0u8, MUX_EV_OPEN_ERR, stream_id, eb)
+        }
+        .Ok(child) => {
+            let pid = child.process_id().raw()
+            let master: i32 = match child.wait_handle().as_raw_fd() {
+                .Some(fd) => fd,
+                .None => -1i32,
+            }
+            if master < 0i32 || (try nonblocking(master)) is .Err(_) {
+                let _ = pty.Pty.kill_and_close(move child)
+                let msg: [u8] = b"failed to configure master fd"
+                mux_push_lane(mut q0, mut q1, mut q2, 0u8, MUX_EV_OPEN_ERR, stream_id, msg)
+                return
+            }
+            let pidfd = gp_open_pidfd(pid)
+            panes.push(MuxPane {
+                id: stream_id,
+                child: move child,
+                master,
+                pidfd,
+                pane_key: move pane_key,
+                tx_buf: std.bytes.Bytes.new(),
+                tx_off: 0u64,
+                credit: MUX_INIT_BG_CREDIT,
+                reaped: false,
+                eof: false,
+                closing_ns: 0u64,
+            })
+            let ok_body: [u8; 4] = [0u8; 4]
+            std.bytes.store_u32_le_slice(mut ok_body[0u64..4u64], 0u64, pid)
+            mux_push_lane(mut q0, mut q1, mut q2, 0u8, MUX_EV_OPEN_OK, stream_id, ok_body[0u64..4u64])
+        }
+    }
+}
+
+priv fn mux_run_rpc(
+    bridge_bin: str,
+    shell_dir: str,
+    payload: [u8],
+) -> str needs { std.sys.Process } {
+    if bridge_bin.is_empty() {
+        return "vesper1\t\t\nerror\tBridge unavailable\t\t\t\n"
+    }
+    let parts = std.text.from_utf8_lossy(payload).split("\0")
+    if parts.len() < 5u64 {
+        return "vesper1\t\t\nerror\tMalformed RPC request\t\t\t\n"
+    }
+    let cwd = parts[0]
+    let pane_key = parts[1]
+    let action = parts[2]
+    let value = parts[3]
+    let input = parts[4]
+    let cmd = std.sys.command("/usr/bin/env")
+    if !cwd.is_empty() && cwd.starts_with("/") {
+        cmd.cwd = cwd.clone()
+    }
+    std.sys.arg(mut cmd, "VESPER_SHELL_DIR=${shell_dir}")
+    std.sys.arg(mut cmd, "VESPER_PANE_KEY=${pane_key}")
+    std.sys.arg(mut cmd, "GIT_TERMINAL_PROMPT=0")
+    std.sys.arg(mut cmd, bridge_bin)
+    std.sys.arg(mut cmd, action)
+    std.sys.arg(mut cmd, value)
+    std.sys.arg(mut cmd, input)
+    std.sys.timeout(mut cmd, 24_000_000_000u64)
+    if (try std.sys.run_bytes(cmd, 2_200_000u64)) is .Ok(res) && (res.status is .Code(0u8)) {
+        return std.text.from_utf8_lossy(res.stdout.view_of())
+    }
+    "vesper1\t\t\nerror\tWorkspace request failed\t\t\t\n"
+}
+
+priv fn mux_flush_out(
+    mut q0: Vec<MuxFrame>,
+    mut q1: Vec<MuxFrame>,
+    mut q2: Vec<MuxFrame>,
+    mut active_q: u8,
+) -> bool needs { std.os.Libc } {
+    // Drain strict priority order: Lane 0 -> Lane 1 -> Lane 2.
+    // Once a frame begins writing (off > 0), finish that frame before switching lanes so
+    // frame boundaries never interleave.
+    loop {
+        let pick: u8 = if active_q != 255u8 {
+            active_q
+        } else if q0.len() > 0u64 {
+            0u8
+        } else if q1.len() > 0u64 {
+            1u8
+        } else if q2.len() > 0u64 {
+            2u8
+        } else {
+            return true
+        }
+        let target_empty = if pick == 0u8 { q0.len() == 0u64 } else if pick == 1u8 { q1.len() == 0u64 } else { q2.len() == 0u64 }
+        if target_empty {
+            active_q = 255u8
+            continue
+        }
+        let wr: Result<i64, std.os.Errno> = if pick == 0u8 {
+            let sl = q0[0u64].data.view_of()[q0[0u64].off..q0[0u64].data.len()]
+            try std.os.Libc.write(1i32, sl)
+        } else if pick == 1u8 {
+            let sl = q1[0u64].data.view_of()[q1[0u64].off..q1[0u64].data.len()]
+            try std.os.Libc.write(1i32, sl)
+        } else {
+            let sl = q2[0u64].data.view_of()[q2[0u64].off..q2[0u64].data.len()]
+            try std.os.Libc.write(1i32, sl)
+        }
+        match wr {
+            .Ok(n) => {
+                if n <= 0i64 { return false }
+                let adv = n.to_u64()
+                if pick == 0u8 {
+                    q0[0u64].off += adv
+                    if q0[0u64].off >= q0[0u64].data.len() {
+                        let _ = q0.try_remove(0u64)
+                        active_q = 255u8
+                    } else {
+                        active_q = 0u8
+                    }
+                } else if pick == 1u8 {
+                    q1[0u64].off += adv
+                    if q1[0u64].off >= q1[0u64].data.len() {
+                        let _ = q1.try_remove(0u64)
+                        active_q = 255u8
+                    } else {
+                        active_q = 1u8
+                    }
+                } else {
+                    q2[0u64].off += adv
+                    if q2[0u64].off >= q2[0u64].data.len() {
+                        let _ = q2.try_remove(0u64)
+                        active_q = 255u8
+                    } else {
+                        active_q = 2u8
+                    }
+                }
+            }
+            .Err(e) => {
+                if transient(e.code) {
+                    active_q = pick
+                    return true
+                }
+                return false
+            }
+        }
+    }
+}
+
+priv fn mux_run(shell_dir: str, bridge_bin: str) -> u8 needs { std.os.Libc, pty.PtySys, GuestPidfdSys, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if !std.os.linux() { return 2u8 }
+    let in_flags = (try nonblocking(0i32)).ok() ?? return 1u8
+    let out_flags = (try nonblocking(1i32)).ok() ?? return 1u8
+    defer {
+        let _ = try std.os.Libc.fcntl(0i32, std.os.F_SETFL, in_flags)
+        let _ = try std.os.Libc.fcntl(1i32, std.os.F_SETFL, out_flags)
+    }
+
+    let panes: Vec<MuxPane> = Vec.new<MuxPane>()
+    let q0: Vec<MuxFrame> = Vec.new<MuxFrame>()
+    let q1: Vec<MuxFrame> = Vec.new<MuxFrame>()
+    let q2: Vec<MuxFrame> = Vec.new<MuxFrame>()
+    let active_q: u8 = 255u8
+    let active_id: u16 = 0u16
+    let rr_idx: u64 = 0u64
+
+    let in_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(gp_BUF_CAP)
+    let in_off: u64 = 0u64
+    let scratch: buf<u8> = std.buf.filled<u8>(gp_BUF_CAP, 0u8)
+    let stdin_eof: bool = false
+
+    let poll_fds: Vec<i32> = Vec.with_capacity<i32>(64u64)
+    let poll_ev: Vec<i16> = Vec.with_capacity<i16>(64u64)
+    let poll_rev: Vec<i16> = Vec.with_capacity<i16>(64u64)
+
+    loop {
+        if stdin_eof && panes.len() == 0u64 && q0.len() == 0u64 && q1.len() == 0u64 && q2.len() == 0u64 {
+            break
+        }
+        let has_out = q0.len() > 0u64 || q1.len() > 0u64 || q2.len() > 0u64
+        poll_fds.clear()
+        poll_ev.clear()
+        poll_rev.clear()
+        // Slot 0: stdin
+        poll_fds.push(if !stdin_eof { 0i32 } else { -1i32 })
+        poll_ev.push(std.os.POLLIN)
+        poll_rev.push(0i16)
+        // Slot 1: stdout
+        poll_fds.push(if has_out { 1i32 } else { -1i32 })
+        poll_ev.push(std.os.POLLOUT)
+        poll_rev.push(0i16)
+        // Slots 2 + 2*i: pane master; 2 + 2*i + 1: pane pidfd
+        let any_closing = false
+        let any_no_pidfd = false
+        let pi: u64 = 0u64
+        while pi < panes.len() {
+            let is_active = panes[pi].id == active_id
+            let can_read = !panes[pi].eof && (is_active || panes[pi].credit > 0u64) && (q0.len() + q1.len() < 32u64)
+            let want_write = panes[pi].tx_off < panes[pi].tx_buf.len()
+            let mev: i16 = (if can_read { std.os.POLLIN } else { 0i16 }) | (if want_write { std.os.POLLOUT } else { 0i16 })
+            poll_fds.push(if mev != 0i16 { panes[pi].master } else { -1i32 })
+            poll_ev.push(mev)
+            poll_rev.push(0i16)
+            let pfd = if panes[pi].pidfd >= 0i32 && !panes[pi].reaped { panes[pi].pidfd } else { -1i32 }
+            poll_fds.push(pfd)
+            poll_ev.push(std.os.POLLIN)
+            poll_rev.push(0i16)
+            if panes[pi].closing_ns != 0u64 { any_closing = true }
+            if panes[pi].pidfd < 0i32 && !panes[pi].reaped { any_no_pidfd = true }
+            pi += 1u64
+        }
+
+        let timeout: i32 = if any_closing { 20i32 } else if any_no_pidfd { 250i32 } else { -1i32 }
+        let nfds = poll_fds.len()
+        let rc: i32 = {
+            let rev_sl: [i16] = poll_rev.slice_mut(0u64, nfds)
+            GuestPidfdSys.poll_many(poll_fds.view_of(), poll_ev.view_of(), mut rev_sl, nfds, timeout)
+        }
+        if rc < 0i32 {
+            if -rc == std.os.EINTR { continue }
+            break
+        }
+
+        // 1. Flush outbound priority queues first.
+        if has_out && poll_rev[1u64] != 0i16 {
+            if !mux_flush_out(mut q0, mut q1, mut q2, mut active_q) { break }
+        }
+
+        // 2. Read inbound frames from Windows host.
+        if !stdin_eof && poll_rev[0u64] != 0i16 {
+            let rd = {
+                let dst: [u8] = std.buf.slice_mut<u8>(mut scratch, 0u64, gp_BUF_CAP)
+                try std.os.Libc.read(0i32, mut dst)
+            }
+            match rd {
+                .Ok(n) => {
+                    if n <= 0i64 {
+                        stdin_eof = true
+                    } else {
+                        let sl: [u8] = std.buf.slice<u8>(scratch, 0u64, n.to_u64())
+                        in_buf.push_bytes(sl)
+                    }
+                }
+                .Err(e) => if !transient(e.code) { stdin_eof = true },
+            }
+            // Parse all complete inbound frames.
+            while in_buf.len() - in_off >= MUX_HDR_BYTES {
+                let v = in_buf.view_of()
+                let kind = v[in_off + 1u64]
+                let sid = std.bytes.load_u16_le(v, in_off + 2u64)
+                let plen = std.bytes.load_u32_le(v, in_off + 4u64).to_u64()
+                if plen > MUX_MAX_FRAME_LEN {
+                    stdin_eof = true
+                    break
+                }
+                if in_buf.len() - in_off < MUX_HDR_BYTES + plen {
+                    break
+                }
+                let pstart = in_off + MUX_HDR_BYTES
+                let pend = pstart + plen
+                if kind == MUX_CMD_OPEN_PANE {
+                    mux_handle_open(sid, v[pstart..pend], mut panes, mut q0, mut q1, mut q2)
+                } else if kind == MUX_CMD_DATA {
+                    if mux_find_pane(panes, sid) is .Some(idx) {
+                        let pending_tx = panes[idx].tx_buf.len() - panes[idx].tx_off
+                        if pending_tx + plen <= MUX_MAX_TX_PER_PANE {
+                            panes[idx].tx_buf.push_bytes(v[pstart..pend])
+                        }
+                    }
+                } else if kind == MUX_CMD_RESIZE && plen >= 8u64 {
+                    if mux_find_pane(panes, sid) is .Some(idx) {
+                        let sz = pty.WinSize {
+                            rows: std.bytes.load_u16_le(v, pstart),
+                            cols: std.bytes.load_u16_le(v, pstart + 2u64),
+                            xpixel: std.bytes.load_u16_le(v, pstart + 4u64),
+                            ypixel: std.bytes.load_u16_le(v, pstart + 6u64),
+                        }
+                        let resized = (try panes[idx].child.resize(sz)).ok()
+                        let _ = resized
+                    }
+                } else if kind == MUX_CMD_CLOSE_PANE {
+                    let force = plen >= 1u64 && v[pstart] != 0u8
+                    if mux_find_pane(panes, sid) is .Some(idx) {
+                        mux_close_pane_idx(mut panes, idx, force, false, mut q0, mut q1, mut q2)
+                    }
+                } else if kind == MUX_CMD_SET_ACTIVE {
+                    active_id = sid
+                } else if kind == MUX_CMD_CREDIT && plen >= 4u64 {
+                    if mux_find_pane(panes, sid) is .Some(idx) {
+                        let add = std.bytes.load_u32_le(v, pstart).to_u64()
+                        panes[idx].credit = panes[idx].credit.saturating_add(add)
+                    }
+                } else if kind == MUX_CMD_RPC_REQ {
+                    let reply = mux_run_rpc(bridge_bin, shell_dir, v[pstart..pend])
+                    let rb: [u8] = reply
+                    mux_push_lane(mut q0, mut q1, mut q2, 2u8, MUX_EV_RPC_RES, sid, rb)
+                }
+                in_off = pend
+            }
+            if in_off >= in_buf.len() {
+                in_buf.clear()
+                in_off = 0u64
+            } else if in_off >= 16_384u64 && in_off * 2u64 >= in_buf.len() {
+                let rem = in_buf.len() - in_off
+                in_buf.copy_within(0u64, in_off, rem)
+                in_buf.truncate(rem)
+                in_off = 0u64
+            }
+        }
+
+        // 3. Service active pane FIRST (Lane 0), then round-robin background panes (Lane 1).
+        let now_ns = std.perf.now_ns()
+        let count = panes.len()
+        let step: u64 = 0u64
+        while step < count && step < panes.len() {
+            let idx = if step == 0u64 {
+                match mux_find_pane(panes, active_id) {
+                    .Some(ai) => ai,
+                    .None => if panes.len() > 0u64 { rr_idx % panes.len() } else { break },
+                }
+            } else {
+                (rr_idx + step) % panes.len()
+            }
+            let slot_m = 2u64 + idx * 2u64
+            let slot_p = slot_m + 1u64
+            let mrev: i16 = if slot_m < poll_rev.len() { poll_rev[slot_m] } else { 0i16 }
+            let prev: i16 = if slot_p < poll_rev.len() { poll_rev[slot_p] } else { 0i16 }
+
+            // Flush pane TX if writable or immediate after inbound DATA.
+            if panes[idx].tx_off < panes[idx].tx_buf.len() {
+                let wr = {
+                    let sl = panes[idx].tx_buf.view_of()[panes[idx].tx_off..panes[idx].tx_buf.len()]
+                    try std.os.Libc.write(panes[idx].master, sl)
+                }
+                match wr {
+                    .Ok(n) => {
+                        panes[idx].tx_off += n.to_u64()
+                        if panes[idx].tx_off >= panes[idx].tx_buf.len() {
+                            panes[idx].tx_buf.clear()
+                            panes[idx].tx_off = 0u64
+                        } else if panes[idx].tx_off >= 8192u64 && panes[idx].tx_off * 2u64 >= panes[idx].tx_buf.len() {
+                            let rem = panes[idx].tx_buf.len() - panes[idx].tx_off
+                            panes[idx].tx_buf.copy_within(0u64, panes[idx].tx_off, rem)
+                            panes[idx].tx_buf.truncate(rem)
+                            panes[idx].tx_off = 0u64
+                        }
+                    }
+                    .Err(e) => if !transient(e.code) { panes[idx].tx_buf.clear(); panes[idx].tx_off = 0u64 },
+                }
+            }
+
+            // Read pane RX if ready.
+            let is_act = panes[idx].id == active_id
+            if !panes[idx].eof && (mrev & (std.os.POLLIN | std.os.POLLHUP | std.os.POLLERR)) != 0i16 {
+                let max_rd = if is_act {
+                    gp_BUF_CAP
+                } else if panes[idx].credit < gp_BUF_CAP {
+                    panes[idx].credit
+                } else {
+                    gp_BUF_CAP
+                }
+                if max_rd > 0u64 {
+                    let rd = {
+                        let dst: [u8] = std.buf.slice_mut<u8>(mut scratch, 0u64, max_rd)
+                        try std.os.Libc.read(panes[idx].master, mut dst)
+                    }
+                    match rd {
+                        .Ok(n) => {
+                            if n <= 0i64 {
+                                panes[idx].eof = true
+                            } else {
+                                let got = n.to_u64()
+                                if !is_act {
+                                    panes[idx].credit = if panes[idx].credit >= got { panes[idx].credit - got } else { 0u64 }
+                                }
+                                let sl: [u8] = std.buf.slice<u8>(scratch, 0u64, got)
+                                mux_push_lane(mut q0, mut q1, mut q2, if is_act { 0u8 } else { 1u8 }, MUX_EV_DATA, panes[idx].id, sl)
+                            }
+                        }
+                        .Err(e) => if !transient(e.code) { panes[idx].eof = true },
+                    }
+                }
+            }
+
+            if prev != 0i16 {
+                panes[idx].reaped = panes[idx].child.try_wait() is .Some(_)
+                if panes[idx].reaped && panes[idx].closing_ns == 0u64 {
+                    panes[idx].closing_ns = now_ns + 100_000_000u64
+                }
+            }
+            step += 1u64
+        }
+        if panes.len() > 0u64 {
+            rr_idx = (rr_idx + 1u64) % panes.len()
+        }
+
+        // 4. Reap exited / EOF panes cleanly and emit EXIT on Lane 0.
+        let ri = panes.len()
+        while ri > 0u64 {
+            ri -= 1u64
+            let done = panes[ri].eof || (panes[ri].closing_ns != 0u64 && now_ns >= panes[ri].closing_ns)
+            if done {
+                mux_close_pane_idx(mut panes, ri, false, true, mut q0, mut q1, mut q2)
+            }
+        }
+
+        // 5. Eagerly flush any freshly queued Lane 0/1/2 output without waiting an extra poll cycle!
+        if q0.len() > 0u64 || q1.len() > 0u64 || q2.len() > 0u64 {
+            if !mux_flush_out(mut q0, mut q1, mut q2, mut active_q) { break }
+        }
+    }
+
+    for pane in move panes {
+        let MuxPane { child, pidfd, pane_key, .. } = move pane
+        gp_close_fd(pidfd)
+        let _ = pty.Pty.kill_and_close(move child)
+        if !pane_key.is_empty() {
+            gp_cleanup_pane_markers(pane_key)
+        }
+    }
+    0u8
+}

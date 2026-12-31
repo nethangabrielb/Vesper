@@ -1,0 +1,7 @@
+Package {
+    name: "vesper"
+    version: "0.2.0"
+    entry: "bterm.main"
+    caps: [.Fs, .Net, .Process, .Env, .Stdio, .Tty, .Clock, .Random, .Db, .Scheduler]
+    test_caps: [.Fs, .Net, .Process, .Env, .Stdio, .Tty, .Clock, .Random, .Db, .Scheduler]
+}

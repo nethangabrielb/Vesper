@@ -1,0 +1,340 @@
+namespace bridge
+
+priv struct ClotResult {
+    ok: bool,
+    text: str,
+    clipped: bool = false,
+}
+
+// Remote diagnostics (including redirected URLs and credentials) never enter rows.
+// Mutations run to completion with both streams discarded. Stop large read-only
+// previews at a fixed byte budget, before decoding or allocating per-line rows.
+priv fn clotRun(root: str, args: Vec<str>, change: bool) -> ClotResult needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/usr/bin/env")
+    for arg in ["GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "SSH_ASKPASS=/bin/false", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "GIT_EDITOR=/bin/false", "GIT_MERGE_AUTOEDIT=no", "GCM_INTERACTIVE=never", "LC_ALL=C", "git", "--no-pager", "-c", "color.ui=false"] {
+        std.sys.arg(mut cmd, arg)
+    }
+    // Stash passes its own pathspecs to clean; literal mode leaves untracked files behind.
+    if args[0] != "stash" { std.sys.arg(mut cmd, "--literal-pathspecs") }
+    if root != "" { std.sys.in_dir(mut cmd, root) }
+    if !change { std.sys.arg(mut cmd, "--no-optional-locks") }
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    std.sys.timeout(mut cmd, if change { 120_000_000_000u64 } else { 12_000_000_000u64 })
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: if change { .Null } else { .Capture }, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, opts)?
+    let buf = std.bytes.Bytes.new()
+    if !change {
+        let err: Option<std.sys.IoError> = try {
+            while buf.len() < 524288 && child.read_stdout_some(mut buf)? > 0 {}
+            .None
+        } catch { std.sys.IoError { kind, .. } => .Some(std.sys.io(kind, "git")) }
+        if err is .Some(e) { child.abort(); fail e }
+        if buf.len() >= 524288 {
+            child.abort()
+            return ClotResult { ok: true, text: std.text.from_utf8_lossy(buf.view_of()), clipped: true }
+        }
+    }
+    let status = child.wait()?
+    let ok = status == std.sys.Exit.Code { code: 0u8 } || (args[0] == "diff" && args.len() > 1 && args[1] == "--no-index" && status == std.sys.Exit.Code { code: 1u8 })
+    if !std.bytes.is_valid_utf8(buf.view_of()) && args[0] != "diff" && args[0] != "show" {
+        return ClotResult { ok: false, text: "" }
+    }
+    ClotResult { ok, text: std.text.from_utf8_lossy(buf.view_of()) }
+}
+
+priv fn clotRead(root: str, args: Vec<str>) -> ClotResult needs { std.sys.Process } {
+    try { clotRun(root, args, false)? } catch { std.sys.IoError { .. } => ClotResult { ok: false, text: "" } }
+}
+
+priv fn clotDisplay(s: str) -> str {
+    if s.contains("://") || (s.contains("@") && s.contains(":")) { return "[URL hidden]" }
+    if s.len > 4096 { return "[Long line omitted]" }
+    std.text.replace(std.text.replace(std.text.replace(std.text.replace(s, "\\", "\\\\"), "\n", "\\n"), "\r", "\\r"), "\t", "\\t")
+}
+
+priv fn clotError(mut rows: Vec<VRow>, message: str) {
+    row(mut rows, "error", message, "", "", "")
+}
+
+priv fn clotBack(mut rows: Vec<VRow>) {
+    row(mut rows, "action", "Working tree", "Refresh status", "git.status", "")
+}
+
+priv fn clotLimit(mut rows: Vec<VRow>) {
+    row(mut rows, "warning", "Output limited", "Use Git in the shell for the full listing.", "", "")
+}
+
+priv fn clotOid(s: str) -> bool {
+    if s.len != 40 && s.len != 64 { return false }
+    for i in 0..s.len {
+        let c = s.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn clotPath(s: str) -> bool {
+    s != "" && s != "." && s != ".." && !s.starts_with("/") && !s.starts_with("../") && !s.contains("/../") && !s.ends_with("/..") && !s.contains("\0")
+}
+
+priv fn clotStatus(mut rows: Vec<VRow>, root: str) needs { std.sys.Process } {
+    let result = clotRead(root, ["status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all"])
+    if !result.ok { clotError(mut rows, "Cannot read status. Check permissions and UTF-8 paths."); return }
+    let records = std.text.split(result.text, "\0")
+    if records.len() == 0 || records[0].len < 3 { clotError(mut rows, "Missing branch status"); return }
+    row(mut rows, "section", clotDisplay(records[0][3..records[0].len].clone()), clotDisplay(root), "git.branches", "")
+    clotBack(mut rows)
+    row(mut rows, "action", "Branches", "Switch, create or merge", "git.branches", "")
+    row(mut rows, "action", "Worktrees", "Isolate a branch or launch an agent", "git.worktrees", "")
+    row(mut rows, "action", "History", "Inspect commits", "git.history", "")
+    row(mut rows, "action", "Commit staged changes", "Enter commit message", "ask:git.message", "")
+    row(mut rows, "action", "Stashes", "Save or apply without dropping", "git.stashes", "")
+    row(mut rows, "action", "Fetch", "Configured remote", "confirm:git.fetch", "")
+    row(mut rows, "action", "Pull", "Fast-forward only", "confirm:git.pull", "")
+    row(mut rows, "action", "Push current branch", "No force", "confirm:git.push", "")
+    let changed = false
+    // --no-renames keeps each NUL record independent, even for a move.
+    for group in ["Conflicts", "Staged", "Unstaged", "Untracked"] {
+        let heading = false
+        for i in 1..records.len() {
+            if result.clipped && i + 1 == records.len() { break }
+            let record = records[i]
+            if record.len < 4 { continue }
+            let xy = record[0..2].clone()
+            let conflict = xy.contains("U") || xy == "AA" || xy == "DD"
+            let matchGroup = if conflict { group == "Conflicts" } else if xy == "??" { group == "Untracked" } else if group == "Staged" { xy.byte(0) != ' ' } else { group == "Unstaged" && xy.byte(1) != ' ' }
+            if !matchGroup { continue }
+            if rows.len() >= 495 { clotLimit(mut rows); return }
+            if !heading { row(mut rows, "section", group, "", "", ""); heading = true }
+            changed = true
+            let path = record[3..record.len].clone()
+            let act = if conflict { "git.conflict" } else if group == "Staged" { "git.staged" } else if group == "Untracked" { "git.untracked" } else { "git.unstaged" }
+            row(mut rows, "file", clotDisplay(path), xy, act, path)
+        }
+    }
+    if result.clipped { clotLimit(mut rows) } else if !changed { row(mut rows, "success", "Working tree clean", "", "", "") }
+}
+
+priv fn clotPreview(mut rows: Vec<VRow>, result: ClotResult) {
+    if !result.ok { clotError(mut rows, "Cannot load diff. Refresh status and try again."); return }
+    if result.text == "" { row(mut rows, "info", "No text changes", "", "", ""); return }
+    let start = 0u64
+    for i in 0..result.text.len {
+        if result.text.byte(i) != '\n' { continue }
+        if rows.len() >= 498 { clotLimit(mut rows); return }
+        let line = result.text[start..i].clone()
+        let kind = if line.starts_with("+") { "add" } else if line.starts_with("-") { "del" } else { "code" }
+        if line.len > 4096 || line.contains("://") || (line.contains("@") && line.contains(":")) {
+            row(mut rows, kind, clotDisplay(line), "", "", "")
+        } else { row(mut rows, kind, line, "", "", "") }
+        start = i + 1
+    }
+    if result.clipped { clotLimit(mut rows) }
+}
+
+priv fn clotDiff(mut rows: Vec<VRow>, root: str, action: str, path: str) needs { std.sys.Process } {
+    if !clotPath(path) { clotError(mut rows, "Invalid repository path"); return }
+    row(mut rows, "section", clotDisplay(path), "", "", "")
+    let staged = action == "git.staged"
+    if staged { row(mut rows, "action", "Unstage this file", "Keep working copy", "confirm:git.unstage", path) }
+    else if action == "git.conflict" { row(mut rows, "action", "Mark resolved", "Stage current content or deletion", "confirm:git.stage", path) }
+    else { row(mut rows, "action", "Stage this file", "Use current working copy", "confirm:git.stage", path) }
+    row(mut rows, "action", "Open working copy", "Editor", "host.edit", std.path.join(root, path))
+    let args: Vec<str> = ["diff"]
+    if staged { args.push("--cached") }
+    if action == "git.untracked" { args.push("--no-index") }
+    for flag in ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--"] { args.push(flag.clone()) }
+    if action == "git.untracked" { args.push("/dev/null") }
+    args.push(path.clone())
+    clotPreview(mut rows, clotRead(root, args))
+}
+
+priv fn clotList(mut rows: Vec<VRow>, root: str, action: str, input: str) needs { std.sys.Process } {
+    let branches = action == "git.branches"
+    let stash = action == "git.stashes"
+    let args: Vec<str> = if branches {
+        row(mut rows, "action", "Filter branches", clotDisplay(input), "ask:git.branches", "")
+        row(mut rows, "action", "Create and switch", "New branch from HEAD", "ask:git.newBranch", "")
+        ["for-each-ref", "--sort=refname", "--format=%(refname:strip=2)%00%(HEAD)%00%(objectname:short)", "refs/heads/"]
+    } else if stash {
+        row(mut rows, "action", "Stash changes", "Include untracked files; keep ignored files", "confirm:git.stash", "")
+        ["stash", "list", "-n", "100", "--format=%H%x00%gd%x00%s"]
+    } else {
+        ["log", "-n", "100", "--format=%H%x00%as%x00%s"]
+    }
+    let result = clotRead(root, args)
+    if !result.ok { clotError(mut rows, "Cannot read Git list. History needs an initial commit."); return }
+    let filter = std.text.lower(input)
+    let found = false
+    for line in std.text.split(result.text, "\n") {
+        if rows.len() >= 498 { clotLimit(mut rows); return }
+        let fields = std.text.split(line, "\0")
+        if fields.len() != 3 { continue }
+        let key = fields[0]
+        if branches {
+            if filter != "" && !std.text.lower(key).contains(filter) { continue }
+            let detail = if fields[1] == "*" { "Current branch" } else { fields[2].clone() }
+            row(mut rows, "action", clotDisplay(key), detail, "git.branch", key)
+        } else if clotOid(key) {
+            let act = if stash { "git.stashShow" } else { "git.show" }
+            let short = key[0..10]
+            let when = fields[1]
+            row(mut rows, "action", clotDisplay(fields[2]), "$short  $when", act, key)
+        } else { continue }
+        found = true
+    }
+    if result.clipped { clotLimit(mut rows) } else if !found { row(mut rows, "info", "No entries", "", "", "") }
+}
+
+priv fn clotWorktrees(mut rows: Vec<VRow>, root: str) needs { std.sys.Process } {
+    row(mut rows, "action", "Create isolated worktree", "Enter a fresh branch name", "ask:git.newTree", "")
+    let result = clotRead(root, ["worktree", "list", "--porcelain", "-z"])
+    if !result.ok { clotError(mut rows, "Cannot read worktrees"); return }
+    let path = ""
+    let branch = "Detached HEAD"
+    let available = true
+    for field in std.text.split(result.text, "\0") {
+        if field.starts_with("worktree ") { path = field[9..field.len].clone() }
+        else if field.starts_with("branch refs/heads/") { branch = field[18..field.len].clone() }
+        else if field == "bare" || field.starts_with("prunable") { available = false; branch = field.clone() }
+        else if field == "" && path != "" {
+            if rows.len() >= 495 { clotLimit(mut rows); return }
+            row(mut rows, "section", clotDisplay(branch), clotDisplay(path), "", "")
+            if available {
+                row(mut rows, "dir", "Open shell", clotDisplay(path), "host.cd", path)
+                row(mut rows, "action", "Launch agent here", clotDisplay(branch), "host.agent", path)
+            }
+            path = ""
+            branch = "Detached HEAD"
+            available = true
+        }
+    }
+    if result.clipped { clotLimit(mut rows) }
+}
+
+priv fn clotBranchValid(root: str, name: str) -> bool needs { std.sys.Process } {
+    name != "" && name != "HEAD" && !name.starts_with("-") && !name.contains("\0") && clotRead(root, ["check-ref-format", "refs/heads/$name"]).ok
+}
+
+priv fn clotTreePath(root: str, branch: str) -> str {
+    let slug = std.text.replace(branch, "/", "-")
+    "$root-vesper-$slug"
+}
+
+priv fn clotChange(mut rows: Vec<VRow>, root: str, act: str, value: str) needs { std.sys.Process, std.sys.Fs } {
+    let args: Vec<str> = Vec.new()
+    let success = ""
+    let issue = "Git refused this operation. Check status, permissions and repository configuration."
+    if act == "git.stage" || act == "git.unstage" {
+        if !clotPath(value) { clotError(mut rows, "Invalid path"); return }
+        // Revalidate the literal file, not a stale row that has become a directory.
+        let current = clotRead(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", value.clone()])
+        if !current.ok || current.clipped || current.text.len != value.len + 4 || current.text[3..current.text.len - 1] != value {
+            clotError(mut rows, "File status changed. Refresh before staging."); return
+        }
+        if act == "git.stage" {
+            args = ["add", "-A", "--", value.clone()]
+            success = "File staged"
+        } else {
+            if clotRead(root, ["rev-parse", "--verify", "HEAD"]).ok {
+                args = ["restore", "--staged", "--", value.clone()]
+            } else {
+                args = ["rm", "--cached", "--", value.clone()]
+            }
+            success = "File unstaged"
+        }
+    } else if act == "git.commit" && value.trim() != "" {
+        args = ["commit", "-m", value.clone()]
+        success = "Committed staged changes"
+        issue = "Commit failed. Check staged files, conflicts, identity and commit hooks."
+    } else if act == "git.fetch" || act == "git.pull" || act == "git.push" {
+        if act == "git.fetch" { args = ["fetch", "--no-prune"]; success = "Fetch complete" }
+        if act == "git.pull" { args = ["pull", "--ff-only", "--no-rebase", "--no-autostash"]; success = "Fast-forward pull complete" }
+        if act == "git.push" { args = ["push", "--no-force", "--no-follow-tags", "--", "origin", "HEAD"]; success = "Pushed HEAD to origin" }
+        issue = "Remote operation failed. Check authentication, upstream and divergence in the shell."
+    } else if act == "git.stash" {
+        let dirty = clotRead(root, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"])
+        if !dirty.ok || dirty.text == "" { clotError(mut rows, "No readable changes to stash"); return }
+        args = ["stash", "push", "--include-untracked"]
+        success = "Stash command completed"
+    } else if act == "git.apply" && clotOid(value) {
+        args = ["stash", "apply", "--index", value.clone()]
+        success = "Stash applied and retained"
+        issue = "Cannot apply cleanly. Stash retained; inspect conflicts and index."
+    } else if act == "git.switch" || act == "git.create" || act == "git.merge" || act == "git.createTree" {
+        if !clotBranchValid(root, value) { clotError(mut rows, "Invalid branch name"); return }
+        if act == "git.switch" {
+            args = ["switch", "--no-guess", "--no-overwrite-ignore", "--", value.clone()]
+            success = "Switched branch"
+        } else if act == "git.create" {
+            args = ["switch", "--no-overwrite-ignore", "-c", value.clone()]
+            success = "Created and switched branch"
+        } else if act == "git.merge" {
+            let dirty = clotRead(root, ["status", "--porcelain=v1", "-z"])
+            if !dirty.ok || dirty.text != "" { clotError(mut rows, "Commit or stash changes before merging"); return }
+            args = ["merge", "--no-edit", "--no-autostash", "--no-overwrite-ignore", "--", "refs/heads/$value"]
+            success = "Merge completed"
+            issue = "Merge not completed. Inspect conflicts before continuing."
+        } else {
+            let path = clotTreePath(root, value)
+            if root == "/" || !clotRead(root, ["rev-parse", "--verify", "HEAD"]).ok || clotRead(root, ["show-ref", "--verify", "--quiet", "refs/heads/$value"]).ok {
+                clotError(mut rows, "Use a new branch name and a repository with a commit"); return
+            }
+            let reserved = try { std.sys.Fs.create_dir(path)?; true } catch { std.sys.IoError { .. } => false }
+            if !reserved { clotError(mut rows, "Cannot reserve a new sibling directory. Choose another name or check permissions."); return }
+            args = ["worktree", "add", "-b", value.clone(), "--", path.clone(), "HEAD"]
+            success = "Worktree created"
+            issue = "Worktree creation failed. Inspect the reserved directory and branch before retrying."
+        }
+    } else { clotError(mut rows, "Invalid Git request"); return }
+    let ok = try { clotRun(root, args, true)?.ok } catch { std.sys.IoError { .. } => false }
+    if ok { row(mut rows, "success", success, "", "", "") } else { clotError(mut rows, issue) }
+    if act == "git.createTree" { clotWorktrees(mut rows, root) } else { clotStatus(mut rows, root) }
+}
+
+priv fn clot(action: str, value: str, input: str) -> Vec<VRow> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let rows: Vec<VRow> = Vec.new()
+    let top = clotRead("", ["rev-parse", "--show-toplevel"])
+    if !top.ok || !top.text.ends_with("\n") || top.clipped {
+        clotError(mut rows, "Cannot open a Git working tree here. Check the directory and Git installation.")
+        clotBack(mut rows)
+        return rows
+    }
+    // Only remove Git's record terminator. A POSIX directory can end in whitespace.
+    let root = top.text[0..top.text.len - 1].clone()
+    if action == "git.status" || action == "git." {
+        clotStatus(mut rows, root)
+        return rows
+    }
+    clotBack(mut rows)
+    if action == "git.branches" || action == "git.history" || action == "git.stashes" {
+        clotList(mut rows, root, action, input)
+    } else if action == "git.worktrees" {
+        clotWorktrees(mut rows, root)
+    } else if action == "git.untracked" || action == "git.staged" || action == "git.unstaged" || action == "git.conflict" {
+        clotDiff(mut rows, root, action, value)
+    } else if (action == "git.show" || action == "git.stashShow") && clotOid(value) {
+        if action == "git.stashShow" {
+            row(mut rows, "action", "Apply stash and restore index", "Keep the stash", "confirm:git.apply", value)
+            clotPreview(mut rows, clotRead(root, ["stash", "show", "-p", "--include-untracked", "--no-ext-diff", "--no-textconv", value.clone()]))
+        } else {
+            clotPreview(mut rows, clotRead(root, ["show", "--no-ext-diff", "--no-textconv", "--format=%h %as %s", value.clone(), "--"]))
+        }
+    } else if action == "git.branch" && clotBranchValid(root, value) {
+        row(mut rows, "section", clotDisplay(value), "Local branch", "git.branches", "")
+        row(mut rows, "action", "Switch to branch", clotDisplay(value), "confirm:git.switch", value)
+        row(mut rows, "action", "Merge into current branch", clotDisplay(value), "confirm:git.merge", value)
+    } else if action == "git.message" {
+        if input.trim() == "" { clotError(mut rows, "Enter a commit message") }
+        else { row(mut rows, "action", "Commit staged changes", clotDisplay(input), "confirm:git.commit", input) }
+    } else if action == "git.newTree" || action == "git.newBranch" {
+        if !clotBranchValid(root, input) { clotError(mut rows, "Enter a valid new branch name") }
+        else if action == "git.newTree" {
+            row(mut rows, "section", clotDisplay(input), "New branch from HEAD", "", "")
+            row(mut rows, "action", "Create worktree", clotDisplay(clotTreePath(root, input)), "confirm:git.createTree", input)
+        } else { row(mut rows, "action", "Create branch and switch", clotDisplay(input), "confirm:git.create", input) }
+    } else {
+        clotChange(mut rows, root, action, value)
+    }
+    rows
+}

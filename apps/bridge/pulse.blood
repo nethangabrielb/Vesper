@@ -1,0 +1,226 @@
+namespace bridge
+
+priv fn pulse_read_proc(path: str, limit: u64) -> Option<str> needs { std.sys.Fs } {
+    let fd = (try std.sys.Fs.open(path, .ReadNonBlockNoFollow)).ok() ?? return .None
+    let buf = std.bytes.Bytes.new()
+    let read_ok = (try std.sys.Fs.read_at(fd, 0, limit, mut buf)).is_ok()
+    let closed = (try std.sys.Fs.close(move fd)).ok()
+    let _ = closed
+    if !read_ok { return .None }
+    .Some(std.text.from_utf8_lossy(buf.view_of()))
+}
+
+priv fn pulse_words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let n = line.len()
+    while i < n {
+        while i < n && (line.byte(i) == ' ' || line.byte(i) == '\t' || line.byte(i) == '\r') { i += 1 }
+        let start = i
+        while i < n && line.byte(i) != ' ' && line.byte(i) != '\t' && line.byte(i) != '\r' { i += 1 }
+        if i > start { out.push(line[start..i].clone()) }
+    }
+    out
+}
+
+priv fn pulse_parse_u64(s: str) -> u64 {
+    (try std.text.parse_u64(s)).ok() ?? 0u64
+}
+
+priv fn pulse_parse_tenths(s: str) -> u64 {
+    let dot = std.text.find_byte_in(s, 0u64, s.len(), '.')
+    if dot >= s.len() { return pulse_parse_u64(s) * 100u64 }
+    let whole = pulse_parse_u64(s[0..dot])
+    let frac_s = s[(dot + 1)..s.len()]
+    let f1: u64 = if frac_s.len() >= 1 { pulse_parse_u64(frac_s[0..1]) } else { 0u64 }
+    let f2: u64 = if frac_s.len() >= 2 { pulse_parse_u64(frac_s[1..2]) } else { 0u64 }
+    whole * 100u64 + f1 * 10u64 + f2
+}
+
+priv fn pulse_fmt_1dec(val_x10: u64) -> str {
+    "${val_x10 / 10u64}.${val_x10 % 10u64}"
+}
+
+@derive(Copy)
+priv struct PulseCpuNet {
+    ok: bool = false,
+    total: u64 = 0,
+    rest: u64 = 0,
+    rx: u64 = 0,
+    tx: u64 = 0,
+    uptime_cs: u64 = 0,
+}
+
+priv fn pulse_sample_proc() -> PulseCpuNet needs { std.sys.Fs } {
+    let stat = pulse_read_proc("/proc/stat", 4096) ?? return PulseCpuNet {}
+    let first_nl = std.text.find_byte_in(stat, 0u64, stat.len(), '\n')
+    let first = if first_nl < stat.len() { stat[0..first_nl].clone() } else { stat.clone() }
+    let w = pulse_words(first)
+    if w.len() < 8 { return PulseCpuNet {} }
+    let user = pulse_parse_u64(w[1])
+    let nice = pulse_parse_u64(w[2])
+    let system = pulse_parse_u64(w[3])
+    let idle = pulse_parse_u64(w[4])
+    let iowait = pulse_parse_u64(w[5])
+    let irq = pulse_parse_u64(w[6])
+    let softirq = pulse_parse_u64(w[7])
+    let steal = if w.len() > 8 { pulse_parse_u64(w[8]) } else { 0u64 }
+    let total = user + nice + system + idle + iowait + irq + softirq + steal
+    let rest = idle + iowait
+    let rx: u64 = 0
+    let tx: u64 = 0
+    if pulse_read_proc("/proc/net/dev", 16384) is .Some(net) {
+        let idx: u64 = 0
+        for line in net.split("\n") {
+            idx += 1
+            if idx <= 2 { continue }
+            let colon = std.text.find_byte_in(line, 0u64, line.len(), ':')
+            if colon >= line.len() { continue }
+            let iface = line[0..colon].trim()
+            if iface == "lo" || iface.is_empty() { continue }
+            let nw = pulse_words(line[(colon + 1)..line.len()])
+            if nw.len() >= 9 {
+                rx += pulse_parse_u64(nw[0])
+                tx += pulse_parse_u64(nw[8])
+            }
+        }
+    }
+    let up_cs: u64 = 0
+    if pulse_read_proc("/proc/uptime", 256) is .Some(up) {
+        let uw = pulse_words(up)
+        if uw.len() >= 1 { up_cs = pulse_parse_tenths(uw[0]) }
+    }
+    PulseCpuNet { ok: true, total, rest, rx, tx, uptime_cs: up_cs }
+}
+
+priv fn pulse_overview_native(mut rows: Vec<VRow>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let s0 = pulse_sample_proc()
+    if !s0.ok { return false }
+    std.sys.Clock.sleep(std.time.millis(180i64))
+    let s1 = pulse_sample_proc()
+    if !s1.ok { return false }
+    if s1.total > s0.total && s1.rest >= s0.rest {
+        let dt = s1.total - s0.total
+        let dr = s1.rest - s0.rest
+        let pct = if dr <= dt { 100u64 - (dr * 100u64 / dt) } else { 0u64 }
+        row(mut rows, "meter", "CPU", "${pct}%", "", "")
+    }
+    if pulse_read_proc("/proc/meminfo", 8192) is .Some(mem) {
+        let mem_total: u64 = 0
+        let mem_avail: u64 = 0
+        for line in mem.split("\n") {
+            if line.starts_with("MemTotal:") {
+                let mw = pulse_words(line[9..line.len()])
+                if mw.len() >= 1 { mem_total = pulse_parse_u64(mw[0]) }
+            } else if line.starts_with("MemAvailable:") {
+                let mw = pulse_words(line[13..line.len()])
+                if mw.len() >= 1 { mem_avail = pulse_parse_u64(mw[0]) }
+            }
+        }
+        if mem_total > 0 {
+            let used = if mem_total >= mem_avail { mem_total - mem_avail } else { 0u64 }
+            let used_x10 = used * 10u64 / 1048576u64
+            let tot_x10 = mem_total * 10u64 / 1048576u64
+            let pct = used * 100u64 / mem_total
+            row(mut rows, "meter", "Memory  ${pulse_fmt_1dec(used_x10)} / ${pulse_fmt_1dec(tot_x10)} GiB", "${pct}%", "", "")
+        }
+    }
+    let df_cmd = std.sys.command("/bin/df")
+    std.sys.arg(mut df_cmd, "-Pk")
+    std.sys.arg(mut df_cmd, "/")
+    std.sys.arg(mut df_cmd, ".")
+    std.sys.timeout(mut df_cmd, 1_500_000_000u64)
+    if (try std.sys.run_bytes(df_cmd, 8192)) is .Ok(df_out) && (df_out.status is .Code(0)) {
+        let seen_fs: Map<str, bool> = Map.new()
+        let line_no: u64 = 0
+        for line in std.text.from_utf8_lossy(df_out.stdout.view_of()).split("\n") {
+            line_no += 1
+            if line_no <= 1 { continue }
+            let dw = pulse_words(line)
+            if dw.len() < 6 { continue }
+            if seen_fs.contains_str(dw[0]) { continue }
+            seen_fs.insert(dw[0].clone(), true)
+            let tot_kb = pulse_parse_u64(dw[1])
+            let used_kb = pulse_parse_u64(dw[2])
+            let pct = dw[4]
+            let mnt = dw[5]
+            let u10 = used_kb * 10u64 / 1048576u64
+            let t10 = tot_kb * 10u64 / 1048576u64
+            row(mut rows, "meter", "Disk ${mnt}  ${pulse_fmt_1dec(u10)} / ${pulse_fmt_1dec(t10)} GiB", pct, "", "")
+        }
+    }
+    if s1.uptime_cs > s0.uptime_cs && s1.rx >= s0.rx && s1.tx >= s0.tx {
+        let dt_cs = s1.uptime_cs - s0.uptime_cs
+        let rx_kib_x10 = (s1.rx - s0.rx) * 1000u64 / (1024u64 * dt_cs)
+        let tx_kib_x10 = (s1.tx - s0.tx) * 1000u64 / (1024u64 * dt_cs)
+        row(mut rows, "info", "Network", "${pulse_fmt_1dec(rx_kib_x10)} KiB/s in   ${pulse_fmt_1dec(tx_kib_x10)} KiB/s out", "", "")
+    }
+    if pulse_read_proc("/proc/loadavg", 256) is .Some(la) {
+        let lw = pulse_words(la)
+        if lw.len() >= 4 {
+            row(mut rows, "info", "Load (1, 5, 15 min)", "${lw[0]}   ${lw[1]}   ${lw[2]}", "", "")
+            row(mut rows, "info", "Running / total tasks", lw[3], "", "")
+        }
+    }
+    true
+}
+
+priv fn pulse_capture(script: str, action: str, value: str, input: str) -> Option<str> needs { std.sys.Env, std.sys.Process } {
+    let dir = match std.sys.Env.var("VESPER_SHELL_DIR") {
+        .Some(s) => s,
+        .None => { return .None },
+    }
+    let cmd = std.sys.command("/bin/bash")
+    std.sys.arg(mut cmd, std.text.concat(dir, script))
+    std.sys.arg(mut cmd, action)
+    std.sys.arg(mut cmd, value)
+    std.sys.arg(mut cmd, input)
+    std.sys.timeout(mut cmd, 3000000000u64)
+    let result = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => { return .None },
+    }
+    match result.status {
+        .Code { code } => { if code == 0u8 { return .Some(result.stdout) } },
+        _ => {},
+    }
+    .None
+}
+
+priv fn pulse_shell_dir_ready() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = match std.sys.Env.var("VESPER_SHELL_DIR") {
+        .Some(s) => s,
+        .None => { return false },
+    }
+    let path = std.text.concat(dir, "/pulse.sh")
+    match (try std.sys.Fs.stat(path)).ok() {
+        .Some(st) => st.kind is .File,
+        .None => false,
+    }
+}
+
+priv fn pulse(action: str, value: str, input: str) -> Vec<VRow> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let rows: Vec<VRow> = []
+    row(mut rows, "action", "Overview", "Refresh sample", "pulse.overview", "")
+    row(mut rows, "action", "This pane", "Foreground CPU and memory", "pulse.pane", "")
+    row(mut rows, "action", "Processes", "By CPU usage", "pulse.processes", "")
+    row(mut rows, "action", "Find process", "Name or PID", "ask:pulse.processes", "")
+    if action == "pulse.overview" && pulse_shell_dir_ready() && pulse_overview_native(mut rows) {
+        return rows
+    }
+    let text = match pulse_capture("/pulse.sh", action, value, input) {
+        .Some(s) => s,
+        .None => {
+            row(mut rows, "error", "Pulse unavailable", "Check Ubuntu and /proc access", "", "")
+            return rows
+        },
+    }
+    for line in text.split("\n") {
+        let f = line.split("\t")
+        if f.len() == 4 && f[0] == "process" {
+            row(mut rows, "process", f[1], f[2], "confirm:pulse.terminate", f[3])
+        } else if f.len() == 3 {
+            row(mut rows, f[0], f[1], f[2], "", "")
+        }
+    }
+    rows
+}

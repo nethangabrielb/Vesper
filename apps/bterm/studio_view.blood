@@ -1,0 +1,248 @@
+/// Studio chrome is built from the same retained scene as the tabs and PTY grid.
+namespace bterm
+
+priv fn vs_scarlet(m: BtWinModel, pal: ChPalette) -> ui.Color {
+    if m.cfg.theme == "Crimson" && m.is_dark { ui.terminal.srgb_to_ui(m.theme.ansi[1], 1.0) } else { ch_accent(pal, 1.0) }
+}
+
+priv fn vs_ground(m: BtWinModel, pal: ChPalette) -> ui.Color {
+    if m.cfg.theme == "Crimson" && m.is_dark { ui.terminal.srgb_to_ui(m.theme.ansi[0], 1.0) } else { ch_panel(pal) }
+}
+
+priv fn vs_button(mut v: ui.View<BtMsg>, key: str, title: str, move msg: BtMsg, pal: ChPalette, accent: bool) {
+    v.row(key, ui.Box {
+        w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(7.0, 0.0),
+        style: v.style(ui.Style { radius: 5.0, ..press_fills(pal, ch_panel(pal), if accent { .Selected } else { .Idle }) }),
+    }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(title)
+        v.text("caption", title, ch_text_style(mut v, if accent { ch_accent(pal, 1.0) } else { ch_quiet(pal) }, 12.0, ui.FACE_MEDIUM))
+    }
+}
+
+priv fn vs_glyph(kind: str, action: str) -> str {
+    match kind {
+        "dir" => "›", "dirOpen" => "⌄", "file" => "·", "image" => "▧", "process" => "◌", "error" | "warning" => "!",
+        "section" => "#", "success" => "✓", "session" => "●", "meter" => "▰", "status" => "◈",
+        _ => if action.is_empty() { "·" } else { "→" },
+    }
+}
+
+priv fn vs_ink(r: VsRow, m: BtWinModel, pal: ChPalette) -> ui.Color {
+    if r.kind == "add" || r.kind == "success" { return ch_tone(pal, 0x8EDBB0, 0x106B39) }
+    if r.kind == "del" || r.kind == "error" || r.kind == "dir" || r.kind == "dirOpen" || r.kind == "section" { return vs_scarlet(m, pal) }
+    if r.kind == "warning" { return ch_tone(pal, 0xFFBF85, 0x814700) }
+    if r.kind == "code" {
+        let line = r.label.trim_start()
+        if line.starts_with("//") || line.starts_with("#") || line.starts_with("/*") || line.starts_with("-- ") { return ch_muted(pal) }
+        if line.starts_with("@@") || line.starts_with("diff ") { return ch_tone(pal, 0x93BEF9, 0x405FA4) }
+        if line.starts_with("\"") || line.starts_with("'") { return ch_tone(pal, 0xB1DBB9, 0x196432) }
+        for k in ["pub ", "priv ", "fn ", "def ", "class ", "function ", "async ", "export ", "import ", "use ", "namespace ", "let ", "const ", "return ", "if ", "for ", "struct ", "from "] {
+            if line.starts_with(k) { return ch_tone(pal, 0xDAB2FA, 0x754C97) }
+        }
+    }
+    ch_ink(pal)
+}
+
+priv fn vs_draw_row(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, k: u64, idx: u64, w: f32) {
+    let s = m.studio
+    let row = s.rows[idx]
+    let on = s.selected == k && s.editing
+    let source = row.kind == "code" || row.kind == "add" || row.kind == "del"
+    let fg = vs_ink(row, m, pal)
+    let indent = std.f32.min(6.0, row.depth.to_f32()) * 12.0
+    let text_width = std.f32.max(1.0, w - indent - (if source { 38.0 } else { 64.0 }))
+    let bg = vs_ground(m, pal)
+    let base = if on { ui.terminal.srgb_to_ui(m.theme.selection_bg, 1.0) } else { bg }
+    let style = ui.Style {
+        bg: .Some(base), radius: 4.0, clip_children: true,
+        hover_bg: .Some(ui.Color.over_srgb(base, ch_ink(pal), 0.065)),
+        pressed_bg: .Some(ui.Color.over_srgb(base, ch_ink(pal), 0.1)),
+    }
+    v.row_ix(idx, ui.Box { h: .Fixed { pt: vs_row_h(s) }, align: .Center, pad: ui.Insets { left: indent, right: 0.0, top: 0.0, bottom: 0.0 }, gap: 7.0, style: v.style(style) }) { mut v =>
+        if !row.action.is_empty() { v.on_click(.StudioRow(idx)) }
+        v.describe_label(row.label)
+        v.rect("tick", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(if on { vs_scarlet(m, pal) } else { ui.Color.clear() }) }) })
+        if !source {
+            let glyph = vs_glyph(row.kind, row.action)
+            v.text_box("mark", glyph, .Fixed { pt: 12.0 }, .Hug, ch_text_style(mut v, if row.kind == "action" { ch_muted(pal) } else { fg }, 13.0, ui.FACE_MEDIUM))
+        }
+        v.col("summary", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 4.0 }) { mut v =>
+            if row.kind == "code" && s.last.action.starts_with("file.preview") {
+                vs_syntax(mut v, row.label, s.last.value, text_width, pal)
+            } else {
+                let title = vs_clip(row.label, (text_width / 7.1).to_u64(), false)
+                let face = if source { ui.FACE_MONO } else if on || row.kind == "section" { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+                v.text_box("label", title, .Fill, .Hug, ch_text_style(mut v, fg, if source { 12.0 } else { 13.0 }, face))
+            }
+            if vs_row_h(s) > 34.0 && !row.detail.is_empty() {
+                let detail = vs_clip(row.detail, (text_width / 6.2).to_u64(), false)
+                v.text_box("detail", detail, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR))
+            }
+            if row.kind == "meter" && row.detail.ends_with("%") {
+                let percent = dm_parse_u64(row.detail[0..row.detail.len() - 1]) ?? 0u64
+                let fill = text_width * std.f32.min(1.0, percent.to_f32() / 100.0)
+                if fill > 0.0 { v.rect("bar", ui.Box { w: .Fixed { pt: fill }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(vs_scarlet(m, pal)) }) }) }
+            }
+        }
+        if vs_row_h(s) == 31.0 && !row.detail.is_empty() && row.detail.len() <= 4 {
+            v.text_box("git", row.detail, .Fixed { pt: 30.0 }, .Hug, ch_text_style(mut v, ch_tone(pal, 0xFFBF85, 0x814700), 11.5, ui.FACE_MONO))
+        }
+    }
+}
+
+priv fn vs_draw_panel(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) {
+    let s = m.studio
+    let bag = vs_ground(m, pal)
+    let accent = vs_scarlet(m, pal)
+    let title = vs_tool_label(s.tool)
+    v.col("vs_panel", ui.Box { w: .Fixed { pt: w }, h: .Fill, pad: ui.Insets.xy(9.0, 8.0), gap: 6.0,
+        style: v.style(ui.Style { bg: .Some(bag), clip_children: true, border: .Some(ch_line(pal, 0.1)), border_w: HAIRLINE_PT }) }) { mut v =>
+        v.row("title", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0), gap: 4.0 }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, ch_text_style(mut v, accent, 14.0, ui.FACE_MEDIUM))
+            if !vs_is_prompt(s) && s.image.width == 0 {
+                vs_button(mut v, "reload", "↻", .StudioRefresh, pal, false)
+            }
+            vs_button(mut v, "fold", if vs_is_prompt(s) || s.image.width > 0 { "Back" } else { "×" }, .StudioClose, pal, false)
+        }
+        if vs_is_prompt(s) {
+            v.col("edit", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(6.0, 13.0) }) { mut v =>
+                v.text_box("tag", if s.relay is .Some(_) { "MCP REQUEST" } else if s.confirming { "CONFIRM ACTION" } else { "INPUT" }, .Fill, .Hug, ch_text_style(mut v, accent, 11.0, ui.FACE_MEDIUM))
+                v.text_box("title", s.prompt, .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_MEDIUM))
+                if !s.hint.is_empty() { v.text_box("info", s.hint, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+                if !s.confirming { vs_draw_field(mut v, m, pal, w, "Type a value") }
+                if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, ch_text_style(mut v, accent, 12.0, ui.FACE_MEDIUM)) }
+                v.row("options", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, gap: 7.0 }) { mut v =>
+                    vs_button(mut v, "yes", if s.confirming { "Ctrl Enter · Confirm" } else { "Continue" }, .StudioSubmit, pal, true)
+                    vs_button(mut v, "no", "Cancel", .StudioCancel, pal, false)
+                }
+            }
+        } else if s.image.width > 0 {
+            let h = std.f32.max(1.0, m.win_h - bt_chrome_bar_height(m) - vs_footer_h(m) - 98.0)
+            vs_draw_image(s.image, w - 21.0, h, mut v)
+            v.text("size", "${s.image.width} × ${s.image.height}", ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+        } else {
+            vs_draw_field(mut v, m, pal, w, "Filter   /   ↑ ↓   Enter")
+            v.col("items", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                if !s.error.is_empty() {
+                    v.text_box("problem", s.error, .Fill, .Hug, ch_text_style(mut v, accent, 12.0, ui.FACE_MEDIUM))
+                } else if s.matches.len() == 0 {
+                    let label = if s.busy { "Loading…" } else if s.filter.is_empty() { "Nothing to show" } else { "No matches" }
+                    v.text_box("empty", label, .Fill, .Hug, ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR))
+                } else {
+                    let stop = s.first + vs_visible(m)
+                    let i = s.first
+                    while i < stop && i < s.matches.len() {
+                        vs_draw_row(mut v, m, pal, i, s.matches[i], w)
+                        i += 1
+                    }
+                }
+            }
+            v.row("count", ui.Box { h: .Fixed { pt: 25.0 }, align: .Center, gap: 5.0 }) { mut v =>
+                let shown = if s.busy { "Updating…" } else if !s.error.is_empty() { "Retry with ↻" } else if s.matches.len() > 0 { "${s.selected + 1} / ${s.matches.len()}" } else { "0 items" }
+                v.text_box("count", shown, .Fill, .Hug, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_MEDIUM))
+                vs_button(mut v, "up", "↑", .StudioStep(-1), pal, false)
+                vs_button(mut v, "down", "↓", .StudioStep(1), pal, false)
+            }
+        }
+    }
+}
+
+priv fn vs_draw_field(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, w: f32, hint: str) {
+    let s = m.studio
+    let query = if s.editing { "${s.filter}│" } else if !s.filter.is_empty() { s.filter.clone() } else { hint.clone() }
+    v.row("filter", ui.Box { h: .Fixed { pt: 32.0 }, pad: ui.Insets.xy(9.0, 0.0), gap: 8.0, align: .Center,
+        style: v.style(ui.Style { bg: .Some(ch_bg(pal, 0.8)), clip_children: true, radius: 5.0, border: .Some(if s.editing { vs_scarlet(m, pal) } else { ch_line(pal, 0.10) }), border_w: 1.0 }) }) { mut v =>
+        v.on_click(.StudioFilter)
+        v.describe_label(hint)
+        ch_symbol(mut v, "magnifyingglass", 13.0, 11.0, ch_quiet(pal))
+        v.text_box("q", vs_clip(query, (std.f32.max(20.0, w - 65.0) / 7.0).to_u64(), true), .Fill, .Hug, ch_text_style(mut v, if s.editing { ch_ink(pal) } else { ch_quiet(pal) }, 12.0, ui.FACE_REGULAR))
+    }
+}
+
+priv fn vs_draw_status(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.row("vs_status", ui.Box { h: .Fixed { pt: vs_footer_h(m) }, align: .Center, gap: 4.0, pad: ui.Insets.xy(9.0, 0.0),
+        style: v.style(ui.Style { bg: .Some(vs_ground(m, pal)), clip_children: true }) }) { mut v =>
+        vs_button(mut v, "menu", "VESPER", .OpenPalette, pal, true)
+        if m.win_w >= 280.0 { vs_button(mut v, "files", "Files", .Studio(.Files), pal, m.studio.panel && m.studio.mode == "studio" && m.studio.tool == .Files) }
+        if m.win_w >= 340.0 { vs_button(mut v, "git", "Git", .Studio(.Git), pal, m.studio.panel && m.studio.mode == "studio" && m.studio.tool == .Git) }
+        if m.win_w >= 425.0 { vs_button(mut v, "agents", "Agents", .Studio(.Agents), pal, m.studio.panel && m.studio.mode == "studio" && m.studio.tool == .Agents) }
+        if m.win_w >= 630.0 {
+            vs_button(mut v, "pulse", "Pulse", .Studio(.Pulse), pal, m.studio.panel && m.studio.mode == "studio" && m.studio.tool == .Pulse)
+            vs_button(mut v, "projects", "Projects", .Studio(.Projects), pal, m.studio.panel && m.studio.mode == "studio" && m.studio.tool == .Projects)
+        }
+        let p = vs_active_idx(m)
+        let status = if m.studio.passthrough { "Direct input  ·  Ctrl Alt P to leave" } else if p is .Some(i) && m.panes[i].vs_state is .Some(_) { vs_live_status(m.panes[i]) } else { "" }
+        v.text_box("activity", status, .Fill, .Hug, ch_text_style(mut v, vs_scarlet(m, pal), 11.5, ui.FACE_MEDIUM))
+        if m.win_w >= 780.0 {
+            let distro = if p is .Some(i) && !m.panes[i].vs_distro.is_empty() { m.panes[i].vs_distro.clone() } else { m.studio.distro.clone() }
+            vs_button(mut v, "profile", if distro.is_empty() { "WSL 2" } else { "WSL 2  /  ${distro}" }, .Studio(.Profiles), pal, false)
+        }
+        if m.win_w >= 450.0 {
+            let studio = m.studio.mode == "studio"
+            vs_button(mut v, "mode", if studio { "Focus" } else { "Studio" }, .Studio(if studio { .Focus } else { .Studio }), pal, false)
+        }
+        vs_button(mut v, "settings", "•••", .Studio(.Preferences), pal, false)
+    }
+}
+
+priv fn vs_draw_rail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let s = m.studio
+    let accent = vs_scarlet(m, pal)
+    v.col("vs_rail", ui.Box { w: .Fixed { pt: vs_rail_width(m) }, h: .Fill, gap: 8.0, pad: ui.Insets.xy(13.0, 13.0),
+        style: v.style(ui.Style { bg: .Some(vs_ground(m, pal)), clip_children: true, border: .Some(ch_line(pal, 0.11)), border_w: HAIRLINE_PT }) }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }) { mut v =>
+            v.text_box("name", "SESSIONS", .Fill, .Hug, ch_text_style(mut v, accent, 11.0, ui.FACE_MEDIUM))
+            vs_button(mut v, "new", "+", .NewTab, pal, false)
+        }
+        let count = std.f32.max(1.0, (m.win_h - 310.0) / 54.0).to_u64()
+        let active = vs_active_idx(m) ?? 0u64
+        let i = if active >= count { active - count + 1u64 } else { 0u64 }
+        let end = i + count
+        while i < end && i < m.panes.len() {
+            let p = m.panes[i]
+            let selected = active == i
+            v.row_ix(i, ui.Box { h: .Fixed { pt: 43.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0),
+                style: v.style(ui.Style { radius: 5.0, ..press_fills(pal, vs_ground(m, pal), if selected { .Selected } else { .Idle }) }) }) { mut v =>
+                v.on_click(.StudioPane(p.mux_id))
+                v.describe_label(vs_session_label(p))
+                ch_dot(mut v, "live", 5.0, if selected || p.vs_state == .Some(.Waiting) { accent } else { ch_muted(pal) })
+                v.col("copy", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 5.0 }) { mut v =>
+                    v.text_box("name", vs_clip(vs_session_label(p), 17u64, false), .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MEDIUM))
+                    v.text_box("state", vs_live_status(p), .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR))
+                }
+            }
+            i += 1
+        }
+        vs_button(mut v, "view", "All sessions  →", .Studio(.Sessions), pal, false)
+        v.rect("spacer", ui.Box { h: .Fill })
+        if s.samples.len() > 0 && (s.tool == .Pulse || s.tool == .Windows) && s.panel {
+            v.text("cpu", "CPU   /   ${s.samples[s.samples.len() - 1]}%", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_MEDIUM))
+            v.row("samples", ui.Box { h: .Fixed { pt: 36.0 }, gap: 2.0, align: .End }) { mut v =>
+                for k in 0..s.samples.len() {
+                    v.col_ix(k, ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: std.f32.max(2.0, s.samples[k].to_f32() * 0.34) }, style: v.style(ui.Style { bg: .Some(accent) }) }) { mut v => v.decorative() }
+                }
+            }
+        }
+        v.text("context", "WORKSPACE", ch_text_style(mut v, accent, 11.0, ui.FACE_MEDIUM))
+        if vs_active_idx(m) is .Some(pi) {
+            let cwd = m.panes[pi].cwd
+            v.text_box("cwd", vs_clip(if cwd.is_empty() { "~" } else { cwd.clone() }, 22u64, true), .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+        }
+        vs_button(mut v, "agents", "Launch agent", .Studio(.Agents), pal, false)
+        vs_button(mut v, "git", "Review changes", .Studio(.Git), pal, false)
+        vs_button(mut v, "more", "Commands   Ctrl ⇧ P", .OpenPalette, pal, false)
+    }
+}
+
+priv fn vs_clip(label: str, width: u64, tail: bool) -> str {
+    if !tail || label.len() <= width || width < 2 { return ch_truncate_utf8(label, width) }
+    let i = label.len()
+    let left = width - 1
+    while i > 0 && left > 0 {
+        i -= 1
+        if (label.byte(i) & 0xc0u8) != 0x80u8 { left -= 1 }
+    }
+    if i > 0 { return "…${label[i..label.len()]}" }
+    label.clone()
+}

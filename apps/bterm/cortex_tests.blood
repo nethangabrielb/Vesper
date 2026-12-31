@@ -1,0 +1,31 @@
+namespace bterm
+
+test "Cortex keeps status and identities local to one pane and clears both on shell return" {
+    let (ws, a) = ly_workspace_new()
+    let .Some(b) = ly_new_tab(mut ws) else { assert false; return }
+    let model = cht_model()
+    model.ws = move ws
+    model.panes.push(cht_pane(a))
+    model.panes.push(cht_pane(b))
+    let sync = false
+    for raw in ["\x1b]7501;state=working:app=claude\x07", "\x1b]7501;state=blocked:kind=permission\x07", "\x1b]7501;state=clear\x07"] {
+        let actions: Vec<ui.terminal.PaneAction> = []
+        model.panes[0].state.feed(raw, 1, mut actions)
+        for act in move actions {
+            if act is .OscExt(event) { let _ = apply_workspace_osc_ext(mut model, a, 0, event, mut sync) }
+        }
+        assert model.panes[1].vs_state is .None
+        assert model.panes[1].vs_agent == ""
+        if raw.contains("working") {
+            assert vs_live_status(model.panes[0]) == "Working"
+            assert vs_session_label(model.panes[0]) == "claude"
+        } else if raw.contains("blocked") {
+            assert vs_tab_attention(model, model.ws.tabs[0]) is .Some(_)
+            assert vs_live_status(model.panes[0]) == "Needs input"
+        } else {
+            assert model.panes[0].vs_agent.is_empty()
+            assert vs_live_status(model.panes[0]) == "Shell"
+            assert vs_tab_attention(model, model.ws.tabs[0]) is .None
+        }
+    }
+}

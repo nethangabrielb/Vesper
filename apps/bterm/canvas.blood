@@ -1,0 +1,61 @@
+namespace bterm
+
+// Keep only the host texture between frames, not the encoded or decoded buffers.
+priv struct VsImage {
+    id: ui.ImageId = ui.ImageId.none(),
+    width: u32 = 0,
+    height: u32 = 0,
+}
+
+priv fn vs_decode_preview(bytes: [u8]) -> Result<image.Image, str> {
+    let png = bytes.len() >= 4 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
+    let jpeg = bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8
+    if !png && !jpeg {
+        return .Err("Only PNG and JPEG images can be previewed.")
+    }
+    let caps = image.Caps { max_pixels: 8_388_608u64 }
+    let header = match try image.inspect(bytes, caps) {
+        .Ok(h) => h,
+        .Err(.PixelLimit { .. }) => return .Err("Image exceeds 8 megapixels."),
+        .Err(_) => return .Err("Choose a valid PNG or JPEG file."),
+    }
+    if header.w > 8192 || header.h > 8192 {
+        return .Err("Image width and height must each be at most 8192 pixels.")
+    }
+    match try image.decode(bytes, caps) {
+        .Ok(decoded) => .Ok(move decoded),
+        .Err(_) => .Err("Could not decode this PNG or JPEG."),
+    }
+}
+
+priv fn vs_load_image(path: str, mut sh: ui.Window) -> Result<VsImage, str>
+    needs { std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    let bytes = match try std.sys.Fs.read_regular_bounded(path, 16_777_216u64) {
+        .Ok(data) => data,
+        .Err(_) => return .Err("Could not read image. Choose a regular file up to 16 MiB."),
+    }
+    let decoded = match vs_decode_preview(bytes.view_of()) {
+        .Ok(data) => data,
+        .Err(reason) => return .Err(reason),
+    }
+    let id = sh.upload_image(decoded.pixels.view_of(), decoded.w.to_u64(), decoded.h.to_u64())
+    if id.is_none() { return .Err("Could not upload image to the window.") }
+    .Ok(VsImage { id, width: decoded.w, height: decoded.h })
+}
+
+priv fn vs_release_image(mut img: VsImage, mut sh: ui.Window) needs { ui.WindowHost } {
+    sh.release_image(img.id)
+    img = VsImage {}
+}
+
+priv fn vs_draw_image(img: VsImage, width: f32, height: f32, mut v: ui.View<BtMsg>) {
+    if img.id.is_none() || width <= 0.0 || height <= 0.0 { return }
+    let w = img.width.to_f32()
+    let h = img.height.to_f32()
+    let scale = std.f32.min(1.0, std.f32.min(width / w, height / h))
+    v.row("vs_image_canvas", ui.Box {
+        w: .Fixed { pt: width }, h: .Fixed { pt: height }, align: .Center, justify: .Center,
+    }) { mut v =>
+        v.image("vs_preview", ui.Size { w: w * scale, h: h * scale }, img.id)
+    }
+}

@@ -1,0 +1,33 @@
+# Load the normal interactive profile first; preserve its existing prompt hooks.
+[[ ! -f ~/.bashrc ]] || source ~/.bashrc
+source "$VESPER_SHELL_DIR/prompt.sh" hooks
+[[ $VESPER_INTEGRATION == 1 ]] || return 0
+_vesper_cwd=$VESPER_CWD _vesper_encoded_dir= _vesper_seen= _vesper_start=0
+unset VESPER_CWD
+_vesper_prompt() {
+    local code=$? item number cmd elapsed=-1
+    if (( _vesper_start )); then
+        elapsed=$(((${EPOCHREALTIME/[.,]/}-_vesper_start)/1000))
+        (( elapsed >= 0 )) || elapsed=0
+        _vesper_start=0
+    fi
+    if [[ ${VESPER_HISTORY-} == 1 ]] && (( elapsed >= 0 )); then
+        item=$(HISTTIMEFORMAT= builtin history 1)
+        if [[ $item =~ ^[[:blank:]]*([0-9]+)[*[:blank:]][[:blank:]](.*)$ ]]; then
+            number=${BASH_REMATCH[1]} cmd=${BASH_REMATCH[2]}
+            if [[ $number != "$_vesper_seen" ]]; then
+                _vesper_echo_record "$code" "$elapsed" "$_vesper_cwd" "$cmd"
+            fi
+            _vesper_seen=$number
+        fi
+    fi
+    _vesper_render "$code" "$elapsed"
+    PS1='\[\e[1;38;5;197m\]\W\[\e[0;2m\]'"$_vesper_ref$_vesper_info"'\[\e[0;38;5;197m\] ❯\[\e[0m\] \[\e]133;B\a\]'
+    return "$code"
+}
+PROMPT_COMMAND=(_vesper_prompt "${PROMPT_COMMAND[@]}")
+# PS0 runs after parsing, before execution. The zero-length slice evaluates the
+# timestamp assignment in this shell without a DEBUG trap or a command substitution.
+shopt -s promptvars
+_vesper_empty=''
+PS0='${_vesper_empty:$((_vesper_start=${EPOCHREALTIME/[.,]/})):0}\e]133;C\a'"${PS0-}"

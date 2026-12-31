@@ -1,0 +1,353 @@
+namespace bridge
+
+priv fn veinParent(path: str) -> str { std.path.parent(path) ?? "/" }
+
+priv fn veinListAction(hidden: bool) -> str { if hidden { "file.hidden" } else { "file.list" } }
+
+priv fn veinEntry(mut rows: Vec<VRow>, label: str, path: str, kind: std.sys.FileKind, marker: str, hidden: bool) {
+    let dir = kind is .Dir
+    let detail = if kind is .Symlink { "${marker} link" } else { marker.clone() }
+    row(mut rows, if dir { "dir" } else { "file" }, label, detail,
+        if dir { veinListAction(hidden) } else if hidden { "file.previewHidden" } else { "file.preview" }, path)
+}
+
+// Short status uses cwd-relative names. NUL framing keeps tabs, quotes and newlines intact.
+priv fn veinGit(dir: str) -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 900_000_000
+    cmd.stderr = .Null
+    for arg in ["--no-optional-locks", "-c", "status.relativePaths=true", "status", "--short", "-z", "--no-renames", "--ignore-submodules=all", "--", "."] {
+        std.sys.arg(mut cmd, arg)
+    }
+    let out = try { std.sys.run_bytes(cmd, 131072)? } catch { std.sys.IoError { .. } => return [] }
+    if out.truncated || out.timed_out || !(out.status is .Code(0)) { return [] }
+    std.text.from_utf8_lossy(out.stdout.view_of()).split("\0")
+}
+
+priv fn veinMarkMap(status: [str]) -> Map<str, str> {
+    let map: Map<str, str> = Map.new()
+    for item in status {
+        if item.len > 3 {
+            let path = item[3..item.len]
+            let slash = std.text.find_byte_in(path, 0u64, path.len, '/')
+            let top = if slash < path.len { path[0..slash].clone() } else { path.clone() }
+            if !map.contains_str(top) {
+                map.insert(move top, item[0..2].clone())
+            }
+        }
+    }
+    map
+}
+
+priv fn veinMark(marks: Map<str, str>, name: str) -> str {
+    if marks.get_view_str(name) is .Some(v) { return v.to_owned() }
+    ""
+}
+
+priv fn veinManage(mut rows: Vec<VRow>, path: str, dir: bool) {
+    if path == "/" { return }
+    row(mut rows, "action", "Rename", path, "ask:file.rename", path)
+    row(mut rows, "action", "Move to new path", "Absolute or relative to parent", "ask:file.move", path)
+    row(mut rows, "warning", if dir { "Delete directory and all contents" } else { "Delete entry" }, path, "confirm:file.delete", path)
+}
+
+priv fn veinDirectory(mut rows: Vec<VRow>, path: str, hidden: bool, page: u64) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = std.sys.Fs.resolve(path)?
+    let list = veinListAction(hidden)
+    row(mut rows, "section", "Files", dir, "", "")
+    if dir != "/" { row(mut rows, "dir", "..", veinParent(dir), list, veinParent(dir)) }
+    row(mut rows, "action", "Find files recursively", dir, if hidden { "ask:file.findHidden" } else { "ask:file.find" }, dir)
+    row(mut rows, "action", if hidden { "Hide dotfiles" } else { "Show dotfiles" }, "", veinListAction(!hidden), dir)
+    row(mut rows, "action", "Open shell here", "", "host.cd", dir)
+    row(mut rows, "action", "Start agent here", "", "host.agent", dir)
+    row(mut rows, "action", "New file", "Name", "ask:file.create", dir)
+    row(mut rows, "action", "New directory", "Name", "ask:file.mkdir", dir)
+    veinManage(mut rows, dir, true)
+    let entries = std.sys.Fs.list(dir)?
+    entries.sort_by(|a: std.sys.DirEntry, b: std.sys.DirEntry| -> std.Ordering {
+        if (a.kind is .Dir) == (b.kind is .Dir) { a.name.cmp(b.name) }
+        else if a.kind is .Dir { .Less } else { .Greater }
+    })
+    let status = veinGit(dir)
+    let marks = veinMarkMap(status.view_of())
+    let offset = page * 400u64
+    let seen: u64 = 0
+    let next = if hidden { "file.pageHidden" } else { "file.page" }
+    if page > 0 { row(mut rows, "action", "Previous page", "", next, "${page - 1}:${dir}") }
+    for entry in entries {
+        if !hidden && entry.name.starts_with(".") { continue }
+        if seen == offset + 400 {
+            row(mut rows, "action", "Next page", "", next, "${page + 1}:${dir}")
+            break
+        }
+        if seen >= offset {
+            veinEntry(mut rows, entry.name, std.path.join(dir, entry.name), entry.kind, veinMark(marks, entry.name), hidden)
+        }
+        seen += 1
+    }
+    if seen == 0 { row(mut rows, "info", "No visible entries", "", "", "") }
+}
+
+priv fn veinSkipDir(name: str, hidden: bool) -> bool {
+    if name == ".git" { return true }
+    if hidden { return false }
+    name == "node_modules" || name == "target" || name == "dist" || name == "__pycache__" || name == ".venv" || name == ".next" || name == ".cache"
+}
+
+priv fn veinGitFiles(dir: str, mut names: Vec<str>, mut kinds: Vec<std.sys.FileKind>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 900_000_000
+    cmd.stderr = .Null
+    for arg in ["--no-optional-locks", "ls-files", "-co", "--exclude-standard", "-z"] {
+        std.sys.arg(mut cmd, arg)
+    }
+    let out = try { std.sys.run_bytes(cmd, 2_097_152)? } catch { std.sys.IoError { .. } => return false }
+    if out.timed_out || !(out.status is .Code(0)) { return false }
+    let text = std.text.from_utf8_lossy(out.stdout.view_of())
+    for item in text.split("\0") {
+        if item.is_empty() { continue }
+        names.push(item.clone())
+        kinds.push(std.sys.FileKind.File)
+        if names.len() >= 30000 { break }
+    }
+    true
+}
+
+priv fn veinSearch(mut rows: Vec<VRow>, dir: str, query: str, hidden: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    row(mut rows, "dir", "Back to files", dir, veinListAction(hidden), dir)
+    if query == "" || query.len > 256 {
+        row(mut rows, "info", "Search by name or path", "1–256 bytes", if hidden { "ask:file.findHidden" } else { "ask:file.find" }, dir)
+        return
+    }
+    let names: Vec<str> = []
+    let kinds: Vec<std.sys.FileKind> = []
+    let skipped: u64 = 0
+    let partial = false
+    let used_git = !hidden && veinGitFiles(dir, mut names, mut kinds)
+    if !used_git {
+        let pending: Vec<str> = []
+        pending.push("")
+        let cursor: u64 = 0
+        while cursor < pending.len() && cursor < 2048 && names.len() < 30000 {
+            let rel = std.mem.replace(mut pending[cursor], "")
+            cursor += 1
+            let entries = try {
+                if rel == "" { std.sys.Fs.list(dir)? } else { std.sys.Fs.list(std.path.join(dir, rel))? }
+            } catch { std.sys.IoError { .. } => { skipped += 1; continue } }
+            for entry in entries {
+                if !hidden && entry.name.starts_with(".") { continue }
+                let name = if rel == "" { entry.name.clone() } else { std.path.join(rel, entry.name) }
+                if (entry.kind is .Dir) && !veinSkipDir(entry.name, hidden) { pending.push(name.clone()) }
+                names.push(name)
+                kinds.push(entry.kind)
+                if names.len() == 30000 { break }
+            }
+        }
+        if cursor < pending.len() { partial = true }
+    }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let hits = matcher.rank_lines(query, names.view_of(), 400, .Fuzzy)
+    row(mut rows, "section", query, "${hits.len()} matches shown", "", "")
+    if partial || names.len() == 30000 || hits.len() == 400 || skipped > 0 {
+        row(mut rows, "warning", "Partial results", "${names.len()} entries searched · ${skipped} inaccessible folders", "", "")
+    }
+    for hit in hits {
+        let name = names[hit.index].clone()
+        veinEntry(mut rows, name, std.path.join(dir, name), kinds[hit.index], "", hidden)
+    }
+}
+
+priv fn veinPrivate(path: str) -> bool {
+    let lower = std.text.lower(path)
+    if lower.starts_with("/proc/") || lower.starts_with("/sys/") || lower.starts_with("/dev/") { return true }
+    for component in lower.split("/") {
+        if component.ends_with("_history") || component.starts_with(".bash_") || component.starts_with(".zsh") || component.starts_with(".vault") { return true }
+        if component.starts_with(".env") || component.starts_with("id_rsa") || component.starts_with("id_ed25519") || component.starts_with("id_ecdsa") || component.starts_with("id_dsa") { return true }
+        for key in ["secret", "credential", "password", "passwd", "token", "history", "private_key", "private-key", "apikey", "api_key", "api-key"] {
+            if component.contains(key) { return true }
+        }
+        for protected in [".ssh", ".aws", ".azure", ".kube", ".gnupg", ".gpg", ".docker", ".git", ".config", ".local", ".netrc", ".npmrc", ".pypirc", ".gitconfig", ".bashrc", ".profile", ".zshrc", "shadow", "gshadow", "keyring", "auth.json", "kubeconfig", ".terraform", ".cargo", ".mozilla", ".password-store", ".s3cfg", "cookies", "cookies.txt", "login data", "keystore", "master.key", "wallet.dat"] {
+            if component == protected { return true }
+        }
+        if component.ends_with(".tfstate") || component.ends_with(".tfvars") || component.ends_with(".kdb") { return true }
+    }
+    for suffix in [".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx", ".asc", ".gpg", ".age", ".ppk"] {
+        if lower.ends_with(suffix) { return true }
+    }
+    false
+}
+
+priv fn veinPreview(mut rows: Vec<VRow>, path: str, hidden: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = veinParent(path)
+    row(mut rows, "dir", "Close preview", parent, veinListAction(hidden), parent)
+    let meta = std.sys.Fs.stat(path)?
+    row(mut rows, "section", path, "${meta.len} bytes", "", "")
+    veinManage(mut rows, path, meta.kind is .Dir)
+    row(mut rows, "action", "Insert path", "", "host.insert", path)
+    if !(meta.kind is .File) {
+        row(mut rows, "info", "Preview only available for regular files", "Links are not followed", "", "")
+        return
+    }
+    row(mut rows, "action", "Open in editor", "", "host.edit", path)
+    row(mut rows, "action", "Open externally", "", "host.external", path)
+    if veinPrivate(path) {
+        row(mut rows, "warning", "Sensitive path · preview disabled", "", "", "")
+        return
+    }
+    let lower = std.text.lower(path)
+    for ext in [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff"] {
+        if lower.ends_with(ext) {
+            if meta.len <= 16777216 {
+                row(mut rows, "image", "View image", path, "host.image", path)
+            } else { row(mut rows, "warning", "Image exceeds 16 MiB preview limit", "", "", "") }
+            return
+        }
+    }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let buf = std.bytes.Bytes.new()
+    let size = try { std.sys.Fs.read_at(fd, 0, 32768, mut buf)? } catch {
+        err => {
+            std.sys.Fs.close(move fd)?
+            fail err
+        },
+    }
+    std.sys.Fs.close(move fd)?
+    let text = std.text.from_utf8_lossy(buf.view_of())
+    if text == "" { row(mut rows, "info", "Empty file", "", "", ""); return }
+    if text.contains("\0") {
+        row(mut rows, "info", "Binary file", "", "", "")
+        return
+    }
+    let clipped = size < meta.len
+    let count: u64 = 0
+    for line in text.split("\n") {
+        if count == 240 { clipped = true; break }
+        if line.len > 1024 {
+            let raw: [u8] = line
+            row(mut rows, "code", std.text.from_utf8_lossy(raw[0..1024]), "", "", "")
+            clipped = true
+        } else { row(mut rows, "code", line, "", "", "") }
+        count += 1
+    }
+    if clipped { row(mut rows, "info", "Preview truncated", "Open in editor for full file", "host.edit", path) }
+}
+
+// Keep the destination out of the action and escape only the source delimiter.
+priv fn veinPair(src: str, dst: str) -> str {
+    let encoded = std.text.replace(std.text.replace(src, "%", "%25"), ":", "%3A")
+    "${encoded}:${dst}"
+}
+
+priv fn veinError(mut rows: Vec<VRow>, message: str, path: str) {
+    row(mut rows, "error", message, path, "", "")
+}
+
+priv fn veinLeaf(name: str) -> bool {
+    name != "" && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+}
+
+priv fn veinWork(mut rows: Vec<VRow>, action: str, value: str, input: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let cwd = std.sys.Fs.resolve(".")?
+    if action == "file.search" || action == "file.find" || action == "file.findHidden" {
+        let query = if action == "file.search" && input == "" { value.clone() } else { input.clone() }
+        let root = if value == "" || (action == "file.search" && input == "") { cwd.clone() } else { std.sys.Fs.resolve(value)? }
+        veinSearch(mut rows, root, query, action == "file.findHidden")?
+        return
+    }
+    if action == "file.page" || action == "file.pageHidden" || action == "file.transfer" {
+        let .Some(pair) = (try std.text.split_once(value, ":")).ok() else { veinError(mut rows, "Invalid selection", ""); return }
+        if action != "file.transfer" {
+            let .Some(page) = (try std.text.parse_u64(pair.before)).ok() else { veinError(mut rows, "Invalid page", ""); return }
+            if page <= 10000000 { veinDirectory(mut rows, pair.after, action == "file.pageHidden", page)? }
+            return
+        }
+        let src = std.text.replace(std.text.replace(pair.before, "%3A", ":"), "%25", "%")
+        let dst = pair.after.clone()
+        if !veinSafe(src, cwd)? || !veinSafe(dst, cwd)? || std.sys.Fs.exists(dst)? {
+            veinError(mut rows, "Unsafe path or destination already exists", dst)
+            return
+        }
+        // -T prevents nesting inside an existing directory; -n also protects a racing creator.
+        let cmd = std.sys.command("/usr/bin/mv")
+        std.sys.arg(mut cmd, "-nT")
+        std.sys.arg(mut cmd, "--")
+        std.sys.arg(mut cmd, src)
+        std.sys.arg(mut cmd, dst)
+        let result = std.sys.Process.run_status(cmd)?
+        if !(result.status is .Code(0)) || std.sys.Fs.exists(src)? {
+            veinError(mut rows, "Move failed or destination already exists", dst)
+            return
+        }
+        row(mut rows, "success", "Moved", dst, "file.list", veinParent(dst))
+        return
+    }
+    let path = if value == "" { cwd.clone() } else if value.starts_with("/") { value.clone() } else { std.path.join(cwd, value) }
+    if action == "file.list" || action == "file.hidden" {
+        veinDirectory(mut rows, path, action == "file.hidden", 0)?
+        return
+    }
+    if action == "file.preview" || action == "file.previewHidden" {
+        if value == "" || path.ends_with("/") { veinError(mut rows, "Select a file", path); return }
+        let leaf = std.path.file_name(path) ?? ""
+        if !veinLeaf(leaf) { veinError(mut rows, "Invalid path", path); return }
+        veinPreview(mut rows, std.path.join(std.sys.Fs.resolve(veinParent(path))?, leaf), action == "file.previewHidden")?
+        return
+    }
+    if action == "file.create" || action == "file.mkdir" {
+        if !veinLeaf(input) { veinError(mut rows, "Enter a single file or folder name", input); return }
+        let dst = std.path.join(path, input)
+        row(mut rows, "action", if action == "file.create" { "Create file" } else { "Create directory" }, dst,
+            if action == "file.create" { "confirm:file.createNew" } else { "confirm:file.makeDir" }, dst)
+        row(mut rows, "dir", "Cancel", path, "file.list", path)
+        return
+    }
+    if value == "" { veinError(mut rows, "Select an entry", path); return }
+    if !veinSafe(path, cwd)? { veinError(mut rows, "Unsafe or active directory path", path); return }
+    let parent = veinParent(path)
+    if action == "file.rename" || action == "file.move" {
+        if input == "" || input.ends_with("/") || (action == "file.rename" && !veinLeaf(input)) {
+            veinError(mut rows, "Enter a destination including the new name", input)
+            return
+        }
+        let dest = if input.starts_with("/") { input.clone() } else { std.path.join(parent, input) }
+        let leaf = std.path.file_name(dest) ?? ""
+        if !veinLeaf(leaf) { veinError(mut rows, "Invalid destination", dest); return }
+        let dst = std.path.join(std.sys.Fs.resolve(veinParent(dest))?, leaf)
+        if std.sys.Fs.exists(dst)? { veinError(mut rows, "Destination already exists", dst); return }
+        row(mut rows, "section", "Move from", path, "", "")
+        row(mut rows, "action", "Move to", dst, "confirm:file.transfer", veinPair(path, dst))
+        row(mut rows, "dir", "Cancel", parent, "file.list", parent)
+        return
+    }
+    if action == "file.delete" {
+        if std.sys.Fs.stat(path)?.kind is .Dir { std.sys.Fs.remove_tree(path)? } else { std.sys.Fs.remove(path)? }
+        row(mut rows, "success", "Deleted", path, "file.list", parent)
+    } else if action == "file.createNew" {
+        let fd = std.sys.Fs.open(path, .CreateNew)?
+        std.sys.Fs.close(move fd)?
+        row(mut rows, "success", "Created file", path, "host.edit", path)
+        row(mut rows, "dir", "Back to files", parent, "file.list", parent)
+    } else if action == "file.makeDir" {
+        std.sys.Fs.create_dir_mode(path, 493u32)?
+        row(mut rows, "success", "Created directory", path, "file.list", path)
+    } else { veinError(mut rows, "Unknown file action", action) }
+}
+
+// Do not resolve the final component: deleting a symlink must unlink the link itself.
+priv fn veinSafe(path: str, cwd: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !path.starts_with("/") || path.ends_with("/") || path.contains("\0") || path == cwd || cwd.starts_with("${path}/") { return false }
+    let leaf = std.path.file_name(path) ?? ""
+    if !veinLeaf(leaf) { return false }
+    let parent = veinParent(path)
+    std.path.join(std.sys.Fs.resolve(parent)?, leaf) == path
+}
+
+priv fn vein(action: str, value: str, input: str) -> Vec<VRow> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let rows: Vec<VRow> = []
+    try { veinWork(mut rows, action, value, input)? } catch {
+        std.sys.IoError { kind, path } => veinError(mut rows, "File operation failed: ${kind}", path),
+    }
+    rows
+}

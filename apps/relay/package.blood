@@ -1,0 +1,11 @@
+Package {
+    name: "relay"
+    src: "."
+    entry: "relay.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "mcp" }
+        Dep { name: "mcp.stdio", caps: [.Stdio] }
+        Dep { name: "relaywire", caps: [.Fs, .Clock, .Random] }
+    ]
+}

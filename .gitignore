@@ -1,0 +1,44 @@
+# Build and release staging directories
+out/
+dist/
+release/
+archive-*/
+Vesper-*/
+.vesper-*/
+.blood-*/
+.blood-cache/
+.blood-stage-*/
+.blood-link-*/
+
+# Compiled binaries and archives
+*.exe
+*.dll
+*.pdb
+*.obj
+*.o
+*.lib
+*.a
+*.so
+*.dylib
+*.zip
+*.tar.gz
+*.msi
+vesper-bridge
+vesper-pty
+
+# Benchmark outputs and temporary files
+*.log
+*.tmp
+*.bak
+bench/*.json
+bench/*.png
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

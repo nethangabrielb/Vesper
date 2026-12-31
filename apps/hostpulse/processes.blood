@@ -1,0 +1,196 @@
+namespace hostpulse
+
+// Win64 PROCESSENTRY32W: 568 bytes, PID at byte 8, parent PID at byte 32.
+priv fn parent_pid() -> u32 needs { Win } {
+    if !(std.os.target() is .Windows) { return 0u32 }
+    let snap = Win.snapshot(2u32, 0u32)
+    if snap == 0xffffffffffffffffu64 { return 0u32 }
+    defer { let _ = Win.close(snap) }
+    let entry = words(142u64)
+    entry[0] = 568u32
+    let self_id = Win.pid()
+    let more = Win.first(snap, mut entry)
+    while more != 0 {
+        if entry[2] == self_id { return entry[8] }
+        more = Win.next(snap, mut entry)
+    }
+    0u32
+}
+
+priv fn creation(h: u64) -> u64 needs { Win } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    let start = 0u64
+    let end = 0u64
+    let k = 0u64
+    let u = 0u64
+    if Win.created(h, mut start, mut end, mut k, mut u) == 0 { return 0u64 }
+    start
+}
+
+priv fn session(token: u64) -> u64 needs { Win } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    let data = slots(1u64)
+    let used = 0u32
+    if Win.info(token, 12u32, mut data, 8u32, mut used) == 0 { return 0u64 }
+    data[0]
+}
+
+priv fn same_user(h: u64) -> bool needs { Win } {
+    if !(std.os.target() is .Windows) { return false }
+    let own = 0u64
+    let other = 0u64
+    // GetCurrentProcess pseudo-handle and TOKEN_QUERY.
+    if Win.token(0xffffffffffffffffu64, 8u32, mut own) == 0 { return false }
+    defer { let _ = Win.close(own) }
+    if Win.token(h, 8u32, mut other) == 0 { return false }
+    defer { let _ = Win.close(other) }
+    let sid = session(own)
+    if sid == 0u64 || sid != session(other) { return false }
+    // TOKEN_USER starts with a pointer into its own buffer. Both buffers
+    // must stay alive and unmoved through EqualSid.
+    let a = slots(16u64)
+    let b = slots(16u64)
+    let used = 0u32
+    if Win.info(own, 1u32, mut a, 128u32, mut used) == 0 || Win.info(other, 1u32, mut b, 128u32, mut used) == 0 { return false }
+    // LocalSystem, LocalService and NetworkService are never eligible,
+    // including when the caller itself runs as a service account.
+    for kind in 22u32..25u32 {
+        if Win.well_known(b[0], kind) != 0 { return false }
+    }
+    Win.equal(a[0], b[0]) != 0
+}
+
+priv fn image_path(h: u64) -> str needs { Win } {
+    if !(std.os.target() is .Windows) { return "" }
+    let buf = wide(1024u64)
+    let size = 1024u32
+    if Win.image(h, 0u32, mut buf, mut size) == 0 { return "" }
+    (try std.sys.utf16_slice_to_utf8(buf[0u64..size.to_u64()])).ok() ?? ""
+}
+
+priv fn allowed(h: u64, pid: u32, parent: u32, path: str, name: str) -> bool needs { Win } {
+    if !(std.os.target() is .Windows) { return false }
+    if pid <= 4u32 || pid == Win.pid() || parent == 0u32 || pid == parent || name == "" { return false }
+    let lower = std.text.lower(name)
+    if lower.starts_with("vesper") || lower == "bterm.exe" { return false }
+    let critical = 1i32
+    if Win.critical(h, mut critical) == 0 || critical != 0 { return false }
+    let buf = wide(260u64)
+    let size = Win.windows(mut buf, 260u32)
+    if size == 0u32 || size >= 260u32 { return false }
+    let dir = (try std.sys.utf16_slice_to_utf8(buf[0u64..size.to_u64()])).ok() ?? ""
+    if dir == "" || std.text.lower(path).starts_with(std.text.lower(dir)) { return false }
+    same_user(h)
+}
+
+priv fn basename(path: str) -> str {
+    if path == "" { return "" }
+    let parts = path.split("\\")
+    parts[parts.len() - 1u64].clone()
+}
+
+priv fn stop(mut out: std.text.Builder, value: str) needs { Win } {
+    if !(std.os.target() is .Windows) { return }
+    let parts = value.split(":")
+    if parts.len() != 2u64 { note(mut out, "error", "Invalid process selection", "Refresh processes"); return }
+    let id = (try std.text.parse_u64(parts[0])).ok() ?? 0u64
+    let stamp = (try std.text.parse_u64(parts[1])).ok() ?? 0u64
+    if id <= 4u64 || id > 4294967295u64 || stamp == 0u64 || value != "${id}:${stamp}" {
+        note(mut out, "error", "Invalid process selection", "Refresh processes")
+        return
+    }
+    let pid = id.to_u32()
+    // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE.
+    // Revalidate and terminate on the same handle, never by reopening the PID.
+    let h = Win.open(0x101001u32, 0, pid)
+    if h == 0u64 { note(mut out, "error", "Cannot open PID ${pid}", "Exited or access denied"); return }
+    defer { let _ = Win.close(h) }
+    if creation(h) != stamp {
+        note(mut out, "error", "Process changed", "Refresh processes")
+        return
+    }
+    let path = image_path(h)
+    let name = basename(path)
+    if !allowed(h, pid, parent_pid(), path, name) {
+        note(mut out, "error", "Protected process", "Cannot terminate PID ${pid}")
+    } else if Win.terminate(.Some(WinPtr { addr: h }), 1u32) == 0 {
+        note(mut out, "error", "Termination failed", "PID ${pid}")
+    } else if Win.wait(h, 1000u32) != 0u32 {
+        note(mut out, "error", "Termination pending", "Refresh processes")
+    } else {
+        note(mut out, "info", "Terminated ${name}", "PID ${pid}")
+    }
+}
+
+@derive(Copy)
+priv struct Sample {
+    pid: u32,
+    stamp: u64,
+    bytes: u64,
+}
+
+priv fn rank(mut top: Vec<Sample>, sample: Sample) {
+    let pos = top.len()
+    if pos == 24u64 {
+        pos -= 1u64
+        if sample.bytes <= top[pos].bytes { return }
+    } else {
+        top.push(sample)
+    }
+    while pos > 0u64 && sample.bytes > top[pos - 1u64].bytes {
+        top[pos] = top[pos - 1u64]
+        pos -= 1u64
+    }
+    top[pos] = sample
+}
+
+priv fn processes(mut out: std.text.Builder) needs { Win } {
+    if !(std.os.target() is .Windows) { return }
+    let snap = Win.snapshot(2u32, 0u32)
+    if snap == 0xffffffffffffffffu64 { note(mut out, "error", "Process snapshot unavailable", "Refresh processes"); return }
+    defer { let _ = Win.close(snap) }
+    let entry = words(142u64)
+    entry[0] = 568u32
+    let self_id = Win.pid()
+    let parent = 0u32
+    let top = Vec.with_capacity<Sample>(24u64)
+    // PROCESS_MEMORY_COUNTERS on Win64: WorkingSetSize at byte 16.
+    let counters = slots(10u64)
+    let more = Win.first(snap, mut entry)
+    while more != 0 {
+        let pid = entry[2]
+        if pid == self_id {
+            parent = entry[8]
+        } else if pid > 4u32 {
+            let h = Win.open(0x1000u32, 0, pid)
+            if h != 0u64 {
+                if Win.usage(h, mut counters, 80u32) != 0 && (top.len() < 24u64 || counters[2] > top[23].bytes) {
+                    let stamp = creation(h)
+                    if stamp != 0u64 { rank(mut top, Sample { pid, stamp, bytes: counters[2] }) }
+                }
+                let _ = Win.close(h)
+            }
+        }
+        more = Win.next(snap, mut entry)
+    }
+    let shown = 0u64
+    for sample in top {
+        let pid = sample.pid
+        let h = Win.open(0x1000u32, 0, pid)
+        if h == 0u64 { continue }
+        defer { let _ = Win.close(h) }
+        if creation(h) != sample.stamp { continue }
+        let path = image_path(h)
+        let name = basename(path)
+        if name == "" { continue }
+        let detail = "PID ${pid} · ${sample.bytes / 1048576u64} MiB"
+        if allowed(h, pid, parent, path, name) {
+            row(mut out, "process", name, detail, "confirm:win.terminate", "${pid}:${sample.stamp}")
+        } else {
+            note(mut out, "process", name, detail)
+        }
+        shown += 1u64
+    }
+    if shown == 0u64 { note(mut out, "error", "No processes available", "Check process access") }
+}
+

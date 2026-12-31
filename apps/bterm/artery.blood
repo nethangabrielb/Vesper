@@ -1,0 +1,175 @@
+/// The open palette owns only its current query. Local actions are immediate;
+/// scoped WSL lookups run after a short pause and never replace panel results.
+namespace bterm
+
+priv struct VsArtery {
+    indexed: bool = false,
+    base: u64 = 0,
+    epoch: u64 = 0,
+    deadline: u64 = 0,
+    query: str = "",
+    message: str = "",
+    pane: u64 = 0,
+    projects_cached: bool = false,
+    cached_projects: Vec<str> = [],
+}
+
+priv fn vs_invalidate_project_cache(mut m: BtWinModel) {
+    m.artery.projects_cached = false
+    m.artery.cached_projects.clear()
+}
+
+priv fn vs_add_hit(mut m: BtWinModel, section: str, title: str, action: str, value: str) {
+    m.palette_entries.push(BtPaletteEntry {
+        title: vs_text(title), category: section.clone(), shortcut: "", action: .Unbound, theme_idx: .None,
+        target: action.clone(), payload: value.clone(),
+    })
+}
+
+priv fn vs_index(mut m: BtWinModel) needs { std.sys.Fs } {
+    if !m.artery.projects_cached {
+        m.artery.cached_projects = st_list(m.config_path)
+        m.artery.projects_cached = true
+    }
+    for name in m.artery.cached_projects { vs_add_hit(mut m, "Project", name, "host.restore", name) }
+    for row in vs_sessions(m) {
+        if row.action == "host.focus" { vs_add_hit(mut m, "Session", "${row.label}   ·   ${row.detail}", row.action, row.value) }
+    }
+    for row in vs_agent_choices(m.cfg) {
+        if row.action == "host.launch" { vs_add_hit(mut m, "Agent", row.label, row.action, row.value) }
+    }
+    m.artery.base = m.palette_entries.len()
+    m.artery.indexed = true
+}
+
+priv fn vs_lookup(query: str) -> str {
+    if query.starts_with("/") { "file.search" }
+    else if query.starts_with("#") { "git.branches" }
+    else if query.starts_with("!") { "echo.history" }
+    else if query.starts_with("%") { "pulse.processes" }
+    else { "" }
+}
+
+priv fn vs_lookup_reply(mut m: BtWinModel, action: str, bytes: [u8]) {
+    let data = VsStudio {}
+    vs_apply_reply(mut data, action, bytes, m.cfg)
+    let query = std.text.ascii_lower_str(m.artery.query[1..m.artery.query.len()].trim())
+    m.palette_filtered.clear()
+    m.artery.message = if data.error.is_empty() { "No matches" } else { data.error.clone() }
+    for r in data.rows {
+        if r.kind == "error" { m.artery.message = r.label.clone(); continue }
+        let section = match r.action {
+            "file.preview" => "File", "git.branch" => "Branch", "host.insert" => "History",
+            "confirm:pulse.terminate" => "Process",
+            "file.list" => if r.label == "Back to files" { continue } else { "Directory" },
+            _ => { continue },
+        }
+        if action == "git.branches" && !query.is_empty() && !vs_matches(r.label, query) { continue }
+        let idx = m.palette_entries.len()
+        if section == "Process" {
+            vs_add_hit(mut m, section, "${r.label}   ·   ${r.detail}", "pulse.processes", query)
+        } else {
+            vs_add_hit(mut m, section, r.label, r.action, r.value)
+        }
+        m.palette_filtered.push(idx)
+        if m.palette_filtered.len() == 100 { break }
+    }
+    m.dirty = true
+}
+
+priv fn vs_palette_update(mut app: BtApp, w: u64, pi: u64, mut jobs: Vec<VsJob>, now: u64)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc }
+{
+    let m = app.wins[w].model
+    if !(m.overlay is .Palette { .. }) {
+        if m.artery.indexed {
+            app.wins[w].model.artery.indexed = false
+            app.wins[w].model.artery.epoch += 1
+            app.wins[w].model.artery.deadline = 0
+            app.wins[w].model.palette_entries.clear()
+            app.wins[w].model.palette_filtered.clear()
+        }
+        return
+    }
+    let .Palette { query, .. } = m.overlay else { return }
+    let pane = m.panes[pi].mux_id
+    let op = vs_lookup(query)
+    let changed = !m.artery.indexed || m.artery.query != query || pane != m.artery.pane
+    if !changed && (m.artery.deadline == 0 || now < m.artery.deadline) { return }
+    let text = query.clone()
+    if changed {
+        if !app.wins[w].model.artery.indexed { vs_index(mut app.wins[w].model) }
+        let base = app.wins[w].model.artery.base
+        app.wins[w].model.palette_entries.truncate(base)
+        app.wins[w].model.artery.epoch += 1
+        app.wins[w].model.artery.query = text.clone()
+        app.wins[w].model.artery.pane = pane
+        app.wins[w].model.artery.deadline = 0
+        app.wins[w].model.artery.message = ""
+        app.wins[w].model.dirty = true
+        if op.is_empty() {
+            app.wins[w].model.palette_filtered = km_filter_palette(app.wins[w].model.palette_entries.view_of(), text)
+        } else {
+            app.wins[w].model.palette_filtered.clear()
+            if op == "echo.history" && !app.cfg.vs_history {
+                app.wins[w].model.artery.message = "History is off · enable it in Workspace settings"
+            } else if op == "file.search" && text[1..text.len()].trim().is_empty() {
+                app.wins[w].model.artery.message = "Type a filename or path after /"
+            } else {
+                app.wins[w].model.artery.message = "Searching…"
+                app.wins[w].model.artery.deadline = now.saturating_add(160_000_000u64)
+            }
+        }
+        return
+    }
+    app.wins[w].model.artery.deadline = 0
+    if op.is_empty() { return }
+    let call = VsCall { action: op, input: text[1..text.len()].trim().clone() }
+    match vs_spawn_service(app, w, call, now) {
+        .Err(reason) => { app.wins[w].model.artery.message = reason.clone(); app.wins[w].model.dirty = true }
+        .Ok(job) => {
+            job.palette = true
+            job.generation = app.wins[w].model.artery.epoch
+            job.pane = pane
+            jobs.push(move job)
+        }
+    }
+}
+
+priv fn vs_palette_pick(mut app: BtApp, id: u64, row: u64, mux: view BtMux, now: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return false }
+    if row >= app.wins[w].model.palette_filtered.len() { return false }
+    let i = app.wins[w].model.palette_filtered[row]
+    if i >= app.wins[w].model.palette_entries.len() { return false }
+    let entry = app.wins[w].model.palette_entries[i]
+    if entry.target.is_empty() { return false }
+    let op = entry.target.clone()
+    let value = entry.payload.clone()
+    app.wins[w].model.overlay = .None
+    app.wins[w].model.dirty = true
+    if app.wins[w].model.studio.modifying || vs_is_prompt(app.wins[w].model.studio) {
+        bt_set_toast(mut app, id, "Finish the pending action first", now)
+        return true
+    }
+    if op == "host.launch" { app.wins[w].model.studio.saved_cwd = "" }
+    if op == "host.insert" {
+        if cfg_single_line(value) && !value.contains("\u{1B}") {
+            app.wins[w].model.studio.editing = false
+            bt_send_focused_input(mut app, id, ui.terminal.PaneInput.Paste(value), mux, now)
+        }
+    } else {
+        if !op.starts_with("host.") {
+            vs_discard(mut app.wins[w])
+            vs_set_target(mut app.wins[w])
+            app.wins[w].model.studio.updated = now
+            app.wins[w].model.studio.mode = "studio"
+            app.wins[w].model.studio.panel = true
+            app.wins[w].model.studio.editing = true
+            if op.starts_with("pulse.") { app.wins[w].model.studio.tool = .Pulse }
+            vs_load_rows(mut app.wins[w].model.studio, [])
+        }
+        let call = if op == "pulse.processes" { VsCall { action: op, input: value } } else { VsCall { action: op, value } }
+        vs_run_action(mut app, id, move call, mux, now)
+    }
+    true
+}

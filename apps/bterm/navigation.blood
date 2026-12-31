@@ -1,0 +1,247 @@
+namespace bterm
+
+priv fn vs_append_agents(mut rows: Vec<VsRow>, cfg: BtConfig) {
+    for agent in cfg.vs_agent_profiles {
+        vs_put(mut rows, agent.chord, "Custom launch profile", "host.launch", agent.action)
+    }
+    for name in ["omp", "claude", "codex", "pi", "opencode", "agy", "gemini", "aider"] {
+        let found = false
+        for r in rows { if r.action == "host.launch" && r.value == name { found = true; break } }
+        if !found { vs_put(mut rows, name, "Resolve in interactive shell", "host.launch", name) }
+    }
+    vs_put(mut rows, "Resume Claude Code", "Pick a conversation", "host.launch", "claude --resume")
+    vs_put(mut rows, "Resume Codex", "Pick a conversation", "host.launch", "codex resume")
+    vs_put(mut rows, "Continue OpenCode", "Last conversation", "host.launch", "opencode --continue")
+    vs_put(mut rows, "Resume Pi", "Pick a session", "host.launch", "pi --resume")
+    vs_put(mut rows, "Other executable", "Program and quoted arguments", "ask:host.launch", "")
+    vs_put(mut rows, "Isolate work on a branch", "Open worktrees first", "git.worktrees", "")
+    vs_put(mut rows, "Running sessions", "Jump to a pane", "host.sessions", "")
+}
+
+priv fn vs_agent_choices(cfg: BtConfig) -> Vec<VsRow> {
+    let rows: Vec<VsRow> = []
+    vs_append_agents(mut rows, cfg)
+    rows
+}
+
+priv fn vs_add_profiles(mut rows: Vec<VsRow>, cfg: BtConfig) {
+    for shell in ["auto", "bash", "zsh", "fish"] {
+        vs_put(mut rows, if shell == "auto" { "Default shell" } else { shell.clone() }, "Open in the active distribution", "host.shell", shell)
+    }
+    vs_put(mut rows, "Run as Linux user", "New tab · current distribution", "ask:host.user", "")
+    vs_put(mut rows, "Default distribution", if cfg.vs_distro.is_empty() { "WSL default" } else { cfg.vs_distro.clone() }, "ask:host.defaultDistro", "")
+    vs_put(mut rows, "Default shell", cfg.vs_shell, "ask:host.defaultShell", "")
+}
+
+priv fn vs_flag(mut rows: Vec<VsRow>, key: str, title: str, enabled: bool) {
+    vs_put(mut rows, title, if enabled { "On   ·   turn off" } else { "Off   ·   turn on" }, if enabled { "host.toggle" } else { "confirm:host.toggle" }, key)
+}
+
+priv fn vs_preferences(cfg: BtConfig) -> Vec<VsRow> {
+    let rows: Vec<VsRow> = []
+    vs_put(mut rows, "Appearance & controls", "Font, theme, keys and behavior", "host.settings", "")
+    vs_put(mut rows, "Shell profiles", "Distribution, user and shell", "host.profiles", "")
+    for shape in ["bar", "block", "underline"] {
+        vs_put(mut rows, "Cursor · ${shape}", if cfg.vs_cursor == shape { "Current" } else { "Apply to new terminals" }, "host.cursor", shape)
+    }
+    vs_flag(mut rows, "shell_integration", "Shell integration · new tabs", cfg.shell_integration)
+    vs_flag(mut rows, "vs_history", "Record shell history · new tabs", cfg.vs_history)
+    vs_flag(mut rows, "vs_suggestions", "History suggestions · new tabs", cfg.vs_suggestions)
+    vs_flag(mut rows, "vs_session_restore", "Restore layout at startup", cfg.vs_session_restore)
+    vs_flag(mut rows, "vs_conpty", "Use Windows ConPTY · new shells", cfg.vs_conpty)
+    vs_flag(mut rows, "vs_mcp", "Allow local MCP requests", cfg.vs_mcp)
+    vs_put(mut rows, "Reset workspace view", "Use Studio at startup", "host.mode", "studio")
+    vs_put(mut rows, "Start in Focus", "Tabs and terminal", "host.mode", "focus")
+    vs_put(mut rows, "Start in Zen", "Terminal only · Ctrl Alt Z to leave", "host.mode", "void")
+    rows
+}
+
+priv fn vs_toggle(mut app: BtApp, id: u64, key: str, now: u64) needs { std.sys.Fs, std.sys.Process, std.Log } {
+    let next = match key {
+        "shell_integration" => !app.cfg.shell_integration,
+        "vs_history" => !app.cfg.vs_history,
+        "vs_suggestions" => !app.cfg.vs_suggestions,
+        "vs_session_restore" => !app.cfg.vs_session_restore,
+        "vs_conpty" => !app.cfg.vs_conpty,
+        "vs_mcp" => !app.cfg.vs_mcp,
+        _ => return,
+    }
+    if next && key == "vs_suggestions" && !app.cfg.vs_history { bt_set_toast(mut app, id, "Enable history first", now); return }
+    if next && key == "vs_history" && !app.cfg.shell_integration { bt_set_toast(mut app, id, "Enable shell integration first", now); return }
+    if app.cfg_store.path.is_empty() { bt_set_toast(mut app, id, "No settings directory", now); return }
+    let value = if next { "true" } else { "false" }
+    if cio_save_field(mut app.cfg_store, app.cfg, key, value, false) is .Err(msg) {
+        bt_set_toast(mut app, id, msg, now)
+        return
+    }
+    match key {
+        "shell_integration" => app.cfg.shell_integration = next,
+        "vs_history" => app.cfg.vs_history = next,
+        "vs_suggestions" => app.cfg.vs_suggestions = next,
+        "vs_session_restore" => app.cfg.vs_session_restore = next,
+        "vs_conpty" => app.cfg.vs_conpty = next,
+        "vs_mcp" => app.cfg.vs_mcp = next,
+        _ => {}
+    }
+    bt_sync_config_meta(mut app)
+    if key == "vs_conpty" || key == "vs_history" || key == "vs_suggestions" || key == "shell_integration" {
+        bt_set_toast(mut app, id, "Applies to new shells only", now)
+    }
+}
+
+priv fn vs_move_selection(mut s: VsStudio, by: i32, room: u64) {
+    if s.matches.len() == 0 { return }
+    let k = s.selected.to_i32() + by
+    s.selected = if k < 0 { 0u64 } else if k.to_u64() >= s.matches.len() { s.matches.len() - 1 } else { k.to_u64() }
+    if s.selected < s.first { s.first = s.selected }
+    if s.selected >= s.first + room { s.first = s.selected + 1 - room }
+}
+
+priv fn vs_step(mut app: BtApp, id: u64, by: i32) {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    let room = vs_visible(app.wins[w].model)
+    vs_move_selection(mut app.wins[w].model.studio, by, room)
+    app.wins[w].model.studio.editing = true
+    app.wins[w].model.dirty = true
+}
+
+priv fn vs_filter_focus(mut app: BtApp, id: u64) {
+    if bt_find_win_idx(app.wins.view_of(), id) is .Some(w) {
+        app.wins[w].model.studio.editing = true
+        app.wins[w].model.studio.passthrough = false
+        app.wins[w].model.dirty = true
+    }
+}
+
+priv fn vs_discard(mut win: BtWin) needs { ui.WindowHost } {
+    if !win.model.studio.modifying {
+        win.model.studio.generation += 1
+        win.model.studio.busy = false
+        win.model.studio.request = .None
+    }
+    vs_release_image(mut win.model.studio.image, mut win.sh)
+    win.model.studio.pending = .None
+    win.model.studio.prompt = ""
+    win.model.studio.filter = ""
+    win.model.studio.hint = ""
+    win.model.studio.confirming = false
+    win.model.studio.editing = false
+    win.model.studio.error = ""
+    win.model.dirty = true
+}
+
+priv fn vs_set_target(mut win: BtWin) {
+    let .Some(i) = vs_active_idx(win.model) else { return }
+    if win.model.studio.mux_id != win.model.panes[i].mux_id || win.model.studio.context != win.model.panes[i].cwd || win.model.studio.distro != win.model.panes[i].vs_distro { win.model.studio.tree = VsTree {} }
+    win.model.studio.mux_id = win.model.panes[i].mux_id
+    win.model.studio.context = win.model.panes[i].cwd.clone()
+    win.model.studio.distro = win.model.panes[i].vs_distro.clone()
+    win.model.studio.saved_cwd = ""
+}
+
+priv fn vs_open_tool(mut app: BtApp, w: u64, tool: VsTool, keyboard: bool, now: u64) needs { ui.WindowHost, std.sys.Fs } {
+    if app.wins[w].model.studio.modifying || vs_is_prompt(app.wins[w].model.studio) { return }
+    vs_discard(mut app.wins[w])
+    vs_set_target(mut app.wins[w])
+    app.wins[w].model.studio.mode = "studio"
+    app.wins[w].model.studio.panel = true
+    app.wins[w].model.studio.passthrough = false
+    app.wins[w].model.studio.tool = tool
+    app.wins[w].model.studio.editing = keyboard
+    app.wins[w].model.studio.updated = now
+    app.wins[w].model.studio.last = VsCall { action: "" }
+    app.wins[w].model.studio.samples.clear()
+    vs_load_rows(mut app.wins[w].model.studio, [])
+    let op = match tool {
+        .Files => "file.list", .Git => "git.status", .Agents => "cortex.discover", .Branches => "git.branches",
+        .Profiles => "profiles.list", .Windows => "win.overview", .Pulse => "pulse.overview", .Echo => "echo.history",
+        _ => "",
+    }
+    if app.is_demo { vs_load_rows(mut app.wins[w].model.studio, vs_agent_choices(app.cfg)); return }
+    if !op.is_empty() {
+        vs_queue(mut app.wins[w].model.studio, VsCall { action: op })
+        return
+    }
+    if tool == .Search {
+        vs_ask(mut app.wins[w].model.studio, "Search project files", "Fuzzy path or filename", VsCall { action: "file.search" }, false)
+        return
+    }
+    let rows = match tool {
+        .Preferences => vs_preferences(app.cfg),
+        .Projects => vs_projects(app.cfg_store.path),
+        .Sessions => vs_sessions(app.wins[w].model),
+        _ => Vec.new<VsRow>(),
+    }
+    vs_load_rows(mut app.wins[w].model.studio, move rows)
+}
+
+priv fn vs_tool(mut app: BtApp, id: u64, tool: VsTool, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if vs_is_prompt(app.wins[w].model.studio) { return }
+    let mode = app.wins[w].model.studio.mode.clone()
+    if tool == .Passthrough {
+        let on = !app.wins[w].model.studio.passthrough
+        app.wins[w].model.studio.passthrough = on
+        app.wins[w].model.studio.editing = false
+        bt_set_toast(mut app, id, if on { "Direct input · Ctrl Alt P to leave" } else { "Workspace shortcuts on" }, now)
+    } else if tool == .Void {
+        if mode == "void" { app.wins[w].model.studio.mode = app.wins[w].model.studio.last_mode.clone() }
+        else {
+            app.wins[w].model.studio.last_mode = move mode
+            app.wins[w].model.studio.mode = "void"
+        }
+        app.wins[w].model.studio.editing = false
+    } else if tool == .Focus || tool == .Studio {
+        app.wins[w].model.studio.mode = if tool == .Focus { "focus" } else { "studio" }
+        app.wins[w].model.studio.editing = false
+    } else if tool == app.wins[w].model.studio.tool && mode == "studio" && app.wins[w].model.studio.panel && app.wins[w].model.studio.editing {
+        vs_close_panel(mut app, id, mux, now)
+        return
+    } else { vs_open_tool(mut app, w, tool, true, now) }
+    app.wins[w].model.dirty = true
+    bt_sync_window_layout(mut app, id, mux, now, false)
+}
+
+priv fn vs_refresh(mut app: BtApp, id: u64, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if app.wins[w].model.studio.modifying || vs_is_prompt(app.wins[w].model.studio) { return }
+    if !app.wins[w].model.studio.last.action.is_empty() {
+        let call = vs_copy_call(app.wins[w].model.studio.last)
+        vs_queue(mut app.wins[w].model.studio, move call)
+    } else {
+        let t = app.wins[w].model.studio.tool
+        vs_open_tool(mut app, w, t, true, now)
+    }
+    app.wins[w].model.dirty = true
+    bt_sync_window_layout(mut app, id, mux, now, false)
+}
+
+priv fn vs_close_panel(mut app: BtApp, id: u64, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if vs_is_prompt(app.wins[w].model.studio) { vs_cancel(mut app, id, mux, now); return }
+    if app.wins[w].model.studio.image.width > 0 {
+        vs_release_image(mut app.wins[w].model.studio.image, mut app.wins[w].sh)
+    } else {
+        vs_discard(mut app.wins[w])
+        app.wins[w].model.studio.panel = false
+        app.wins[w].model.studio.rows.clear()
+        app.wins[w].model.studio.matches.clear()
+    }
+    app.wins[w].model.dirty = true
+    bt_sync_window_layout(mut app, id, mux, now, false)
+}
+
+priv fn vs_focus_session(mut app: BtApp, id: u64, target: u64, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if vs_is_prompt(app.wins[w].model.studio) { return }
+    for i in 0..app.wins[w].model.panes.len() {
+        if app.wins[w].model.panes[i].mux_id != target { continue }
+        let pid = app.wins[w].model.panes[i].id
+        let .Some(loc) = ly_find_pane(app.wins[w].model.ws, pid) else { return }
+        let _ = ly_select_tab(mut app.wins[w].model.ws, loc.tab_idx)
+        let _ = ly_focus_pane(mut app.wins[w].model.ws, pid)
+        app.wins[w].model.studio.editing = false
+        bt_sync_window_layout(mut app, id, mux, now, false)
+        return
+    }
+}

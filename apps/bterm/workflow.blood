@@ -1,0 +1,207 @@
+/// Saved layouts contain topology and location, not screen text, commands or credentials.
+namespace bterm
+
+priv fn vs_projects(config: str) -> Vec<VsRow> needs { std.sys.Fs } {
+    let rows: Vec<VsRow> = []
+    vs_put(mut rows, "Save this project", "Tabs, splits, directories and shells", "ask:host.save", "")
+    vs_put(mut rows, "Recover last layout", "Opens a separate window", "host.restore", "latest")
+    vs_put(mut rows, "Open a directory", "Absolute Linux path in a new tab", "ask:host.cd", "")
+    for name in st_list(config) { vs_put(mut rows, name, "Restore in a new window", "host.restore", name) }
+    rows
+}
+
+priv fn vs_sessions(m: BtWinModel) -> Vec<VsRow> {
+    let rows: Vec<VsRow> = []
+    vs_put(mut rows, "Attach or create persistent shell", "Named tmux session · optional", "ask:host.persist", "")
+    vs_put(mut rows, "Saved layouts", "Open projects", "host.projects", "")
+    for p in m.panes {
+        let tab = if ly_find_pane(m.ws, p.id) is .Some(loc) { loc.tab_idx + 1 } else { 0u64 }
+        rows.push(VsRow { kind: "session", label: vs_session_label(p), detail: "Tab ${tab}   ·   ${vs_live_status(p)}   ${p.cwd}", action: "host.focus", value: "${p.mux_id}" })
+    }
+    rows
+}
+
+priv fn vs_project_pane(p: StPane) -> VsLaunch {
+    let launch = VsLaunch { distro: p.distro.clone(), user: p.user.clone(), shell: if p.shell.is_empty() { "auto" } else { p.shell.clone() }, cwd: p.cwd.clone() }
+    if !p.session.is_empty() { launch.mode = "persist"; launch.args.push(p.session.clone()) }
+    launch
+}
+
+priv fn vs_restore_layout(mut app: BtApp, move saved: StSaved, mux: view BtMux, now: u64) -> Result<u64, str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let StSaved { ws, panes } = move saved
+    if panes.len() == 0 { return .Err("No saved panes") }
+    app.vs_launch = .Some(vs_project_pane(panes[0]))
+    let cols = app.default_cols
+    let rows = app.default_rows
+    let opened = bt_open_window_result(mut app, mux, false, cols, rows, panes[0].cwd, "", false, now)
+    app.vs_launch = .None
+    let id = match move opened { .Ok(v) => v, .Err(err) => return .Err(err) }
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return .Err("Workspace closed") }
+    app.wins[w].model.panes[0].id = panes[0].id
+    app.wins[w].model.ws = move ws
+    let metrics = bt_measure_metrics(app.wins[w].sh, app.cfg, app.wins[w].reg_face, app.is_headless)
+    let bounds = bt_ws_bounds(app.wins[w].model)
+    let size = metrics.grid_for(bounds.w, bounds.h)
+    for i in 1..panes.len() {
+        app.vs_launch = .Some(vs_project_pane(panes[i]))
+        if bt_spawn_pane(mut app, id, panes[i].id, size, panes[i].cwd, "", false, mux, now) is .Err(reason) {
+            app.vs_launch = .None
+            bt_close_window_force(mut app, id, mux)
+            return .Err(reason)
+        }
+    }
+    bt_sync_window_layout(mut app, id, mux, now, true)
+    .Ok(id)
+}
+
+priv fn vs_restore(mut app: BtApp, id: u64, name: str, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    match st_load(app.cfg_store.path, name) {
+        .Ok(saved) => {
+            if vs_restore_layout(mut app, move saved, mux, now) is .Err(msg) { bt_set_toast(mut app, id, msg, now) }
+        }
+        .Err(msg) => bt_set_toast(mut app, id, msg, now),
+    }
+}
+
+priv fn vs_startup_restore_direct(mut app: BtApp, mux: view BtMux, now: u64) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    if st_load(app.cfg_store.path, "latest") is .Ok(saved) {
+        if vs_restore_layout(mut app, move saved, mux, now) is .Ok(restored_id) {
+            return .Some(restored_id)
+        }
+    }
+    .None
+}
+
+priv fn vs_startup_restore(mut app: BtApp, id: u64, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    if st_load(app.cfg_store.path, "latest") is .Ok(saved) {
+        match vs_restore_layout(mut app, move saved, mux, now) {
+            .Ok(_) => bt_close_window_force(mut app, id, mux),
+            .Err(msg) => bt_set_toast(mut app, id, msg, now),
+        }
+    }
+}
+
+priv fn vs_flush_layout(mut win: BtWin, path: str) needs { std.sys.Fs } {
+    if win.model.is_quick || win.model.panes.len() == 0 || path.is_empty() { return }
+    let .Ok(text) = st_encode(win.model) else { return }
+    if text == win.model.studio.saved_signature { return }
+    if st_write(path, "latest", text) is .Ok(()) {
+        win.model.studio.saved_signature = move text
+        vs_invalidate_project_cache(mut win.model)
+    }
+}
+
+priv fn vs_approve(mut app: BtApp, id: u64, r: relaywire.VsRequest, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    let path = app.cfg_store.path.clone()
+    if !app.cfg.vs_mcp || !app.vs_relay_on || !vs_relay_pending(path, r) {
+        vs_relay_answer(path, r, false, "Request expired or disabled")
+        bt_set_toast(mut app, id, "Request expired or disabled", now)
+        return
+    }
+    if vs_active_idx(app.wins[w].model) is .Some(pi) && app.wins[w].model.panes[pi].mux_id != app.wins[w].model.studio.mux_id {
+        vs_relay_answer(path, r, false, "Active pane changed")
+        return
+    }
+    let answer = match r.tool {
+        "inspect_workspace" => {
+            let tabs = app.wins[w].model.ws.tabs.len()
+            let panes = app.wins[w].model.panes.len()
+            let active = app.wins[w].model.ws.active + 1
+            "${tabs} tabs, ${panes} panes, active tab ${active}"
+        }
+        "attention" => { bt_set_toast(mut app, id, vs_text(r.value), now); "Notification displayed" }
+        "new_pane" => {
+            let before = app.wins[w].model.panes.len()
+            let p = vs_current_profile(app.wins[w].model)
+            p.cwd = if r.value.is_empty() { bt_focused_cwd(app, id) } else { r.value.clone() }
+            vs_launch_tab(mut app, id, move p, mux, now)
+            if app.wins[w].model.panes.len() == before { vs_relay_answer(path, r, false, "Could not create pane"); return }
+            "Opened a new terminal tab"
+        }
+        "git_diff" | "navigate_file" | "create_worktree" => {
+            let action = if r.tool == "navigate_file" { "file.preview" } else if r.tool == "create_worktree" { "git.newTree" } else { "git.status" }
+            app.wins[w].model.studio.panel = true
+            app.wins[w].model.studio.mode = "studio"
+            vs_run_action(mut app, id, VsCall { action, value: r.value.clone(), input: if r.tool == "create_worktree" { r.value.clone() } else { "" } }, mux, now)
+            if r.tool == "create_worktree" { "Requested worktree review. Creation requires final user confirmation in Vesper." } else { "Requested a local review in Vesper. Content remains private." }
+        }
+        _ => { vs_relay_answer(path, r, false, "Unsupported request"); return }
+    }
+    vs_relay_answer(path, r, true, answer)
+}
+
+priv fn vs_check_relay(mut app: BtApp, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let enable = app.cfg.vs_mcp && !app.cfg_store.path.is_empty()
+    if enable != app.vs_relay_on {
+        vs_relay_enable(app.cfg_store.path, enable)
+        app.vs_relay_on = enable
+    }
+    if !enable || now < app.vs_last_relay_ns.saturating_add(400_000_000u64) { return }
+    app.vs_last_relay_ns = now
+    let id = app.focused_win_id
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    if !(app.wins[w].model.overlay is .None) || app.wins[w].model.is_quick || vs_is_prompt(app.wins[w].model.studio) || app.wins[w].model.studio.modifying { return }
+    let .Some(r) = vs_relay_poll(app.cfg_store.path) else { return }
+    vs_discard(mut app.wins[w])
+    vs_set_target(mut app.wins[w])
+    app.wins[w].model.studio.panel = true
+    app.wins[w].model.studio.mode = "studio"
+    app.wins[w].model.studio.passthrough = false
+    let hint = if r.value.is_empty() { "Local client · current pane" } else { vs_text(r.value) }
+    vs_ask(mut app.wins[w].model.studio, "Allow ${r.tool}?", hint, VsCall { action: "relay" }, true)
+    app.wins[w].model.studio.relay = .Some(move r)
+    bt_sync_window_layout(mut app, id, mux, now, false)
+}
+
+priv fn vs_tick(mut app: BtApp, mut jobs: Vec<VsJob>, mux: view BtMux, now: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    if app.is_demo || app.is_headless { return }
+    vs_finish_jobs(mut app, mut jobs, now)
+    vs_check_relay(mut app, mux, now)
+    let idx: u64 = 0
+    while idx < app.wins.len() {
+        let w = idx
+        idx += 1
+        let id = app.wins[w].model.win_id
+        if app.cfg.vs_session_restore && !app.is_demo && app.focused_win_id == id && now >= app.wins[w].model.studio.last_save.saturating_add(3_000_000_000u64) {
+            app.wins[w].model.studio.last_save = now
+            vs_flush_layout(mut app.wins[w], app.cfg_store.path)
+        }
+        let .Some(pi) = vs_active_idx(app.wins[w].model) else { continue }
+        if !app.wins[w].model.studio.open_file.is_empty() {
+            let path = std.mem.replace(mut app.wins[w].model.studio.open_file, "")
+            if !app.wins[w].model.studio.modifying && !vs_is_prompt(app.wins[w].model.studio) {
+                vs_open_tool(mut app, w, .Files, true, now)
+                vs_run_action(mut app, id, VsCall { action: "file.preview", value: move path }, mux, now)
+            } else { bt_set_toast(mut app, id, "Finish the pending action before opening a file", now) }
+        }
+        vs_palette_update(mut app, w, pi, mut jobs, now)
+        let visible = app.wins[w].visible && vs_panel_width(app.wins[w].model) > 0.0
+        let changed = app.wins[w].model.panes[pi].mux_id != app.wins[w].model.studio.mux_id
+        let moved = app.wins[w].model.panes[pi].cwd != app.wins[w].model.studio.context
+        let tool = app.wins[w].model.studio.tool
+        if visible && !app.wins[w].model.studio.modifying {
+            if (changed || moved) && vs_is_prompt(app.wins[w].model.studio) {
+                vs_cancel(mut app, id, mux, now)
+                bt_set_toast(mut app, id, "Project changed · request cancelled", now)
+            }
+            if changed || moved || app.wins[w].model.studio.updated == 0 {
+                vs_open_tool(mut app, w, tool, false, now)
+                bt_sync_window_layout(mut app, id, mux, now, false)
+            } else if (tool == .Windows || tool == .Pulse) && !vs_is_prompt(app.wins[w].model.studio) && !app.wins[w].model.studio.busy
+                && now >= app.wins[w].model.studio.updated.saturating_add(2_000_000_000u64) {
+                let call = vs_copy_call(app.wins[w].model.studio.last)
+                if call.action == "pulse.overview" || call.action == "pulse.pane" || call.action == "win.overview" { vs_queue(mut app.wins[w].model.studio, move call) }
+            }
+        }
+        if !visible && !app.wins[w].model.studio.modifying { continue }
+        if std.mem.replace(mut app.wins[w].model.studio.request, Option.None) is .Some(call) {
+            match vs_spawn_service(app, w, call, now) {
+                .Ok(j) => jobs.push(move j),
+                .Err(reason) => vs_report(mut app.wins[w].model.studio, reason),
+            }
+            app.wins[w].model.dirty = true
+        }
+    }
+    app.vs_jobs = jobs.len()
+}

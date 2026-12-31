@@ -1,0 +1,198 @@
+/// Every panel request is scoped to a window, a pane and a generation. A late
+/// preview may not overwrite another project. Never cancel a committed mutation.
+namespace bterm
+
+priv struct VsJob {
+    window: u64,
+    generation: u64,
+    pane: u64,
+    mutating: bool,
+    action: str,
+    child: std.sys.IoChild,
+    bytes: std.bytes.Bytes,
+    deadline: u64,
+    eof: bool = false,
+    palette: bool = false,
+}
+
+priv fn vs_unpack(s: str) -> str {
+    if !s.contains("%") { return s.clone() }
+    std.text.replace(std.text.replace(std.text.replace(std.text.replace(s, "%0A", "\n"), "%0D", "\r"), "%09", "\t"), "%25", "%")
+}
+
+priv fn vs_text(s: str) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if d.c == 9 { out.push_str("    ") } else if dm_is_line_control(d.c) || dm_is_bidi_control(d.c) { out.push_str("·") } else { out.push_char(d.c) }
+        i += d.len
+    }
+    out.finish()
+}
+
+priv fn vs_distros(bytes: [u8]) -> Vec<VsRow> {
+    let rows: Vec<VsRow> = []
+    let names = if bytes.len() >= 2 && (bytes[1] == 0 || bytes[0] == 255) {
+        let wide: Vec<u16> = []
+        let i: u64 = if bytes[0] == 255 && bytes[1] == 254 { 2 } else { 0 }
+        while i + 1 < bytes.len() {
+            wide.push(bytes[i].to_u16() | (bytes[i + 1].to_u16() << 8u16))
+            i += 2
+        }
+        std.utf16.utf16_to_utf8_lossy(wide.view_of())
+    } else { std.text.from_utf8_lossy(bytes) }
+    for name in names.split("\n") {
+        let distro = name.trim()
+        if st_identifier(distro, true) { vs_put(mut rows, distro, "New tab · distribution default", "host.distro", distro) }
+    }
+    rows
+}
+
+priv fn vs_apply_reply(mut s: VsStudio, action: str, bytes: [u8], cfg: BtConfig) {
+    if action == "profiles.list" {
+        let rows = vs_distros(bytes)
+        vs_add_profiles(mut rows, cfg)
+        vs_load_rows(mut s, move rows)
+        return
+    }
+    let text = std.text.from_utf8_lossy(bytes)
+    let rows: Vec<VsRow> = []
+    let header = false
+    if action.starts_with("pulse.") { vs_put(mut rows, "Windows host", "CPU, memory and processes", "host.windows", "") }
+    if action.starts_with("win.") { vs_put(mut rows, "Linux guest", "WSL resources and processes", "host.linux", "") }
+    let saved = s.selected
+    let first = s.first
+    for line in text.split("\n") {
+        if line.is_empty() { continue }
+        let f = line.split("\t")
+        if !header {
+            if f.len() != 3 || f[0] != "vesper1" { vs_report(mut s, "Unexpected service reply"); return }
+            if !f[1].is_empty() { s.cwd = vs_unpack(f[1]) }
+            if !f[2].is_empty() { s.distro = vs_unpack(f[2]) }
+            header = true
+        } else if f.len() == 5 {
+            let detail = vs_text(vs_unpack(f[2]))
+            if f[0] == "meter" && f[1] == "CPU" && detail.ends_with("%") {
+                if dm_parse_u64(detail[0..detail.len() - 1]) is .Some(n) && n <= 100 {
+                    if s.samples.len() >= 26 { let _ = s.samples.try_remove(0) }
+                    s.samples.push(n)
+                }
+            }
+            rows.push(VsRow { kind: f[0].clone(), label: vs_text(vs_unpack(f[1])), detail, action: vs_unpack(f[3]), value: vs_unpack(f[4]) })
+        } else { vs_report(mut s, "Incomplete service reply"); return }
+    }
+    if !header { vs_report(mut s, "No reply from the workspace service"); return }
+    if action == "cortex.discover" {
+        for i in 0..rows.len() { rows[i].detail = "Available in this distribution" }
+        vs_append_agents(mut rows, cfg)
+    }
+    if action == "file.list" || action == "file.hidden" || action == "file.page" || action == "file.pageHidden" || action == "file.expand" || action == "file.expandHidden" {
+        rows = vs_tree_reply(mut s.tree, action, move rows)
+    }
+    vs_load_rows(mut s, move rows)
+    if (action.starts_with("win.") || action.starts_with("pulse.")) && saved < s.matches.len() {
+        s.selected = saved
+        s.first = first
+    }
+}
+
+priv fn vs_spawn_service(app: BtApp, wi: u64, call: VsCall, now: u64) -> Result<VsJob, str>
+    needs { std.os.Libc, std.sys.Process, std.sys.Env }
+{
+    let m = app.wins[wi].model
+    let s = m.studio
+    let win = call.action.starts_with("win.")
+    let cmd = std.sys.command(if win { std.path.join(vs_host_root(), "vesper-pulse.exe") } else { vs_wsl_program() })
+    if win {
+        std.sys.arg(mut cmd, call.action)
+        std.sys.arg(mut cmd, call.value)
+    } else if call.action == "profiles.list" {
+        cmd.args = ["--list", "--quiet"]
+    } else {
+        let profile = vs_current_profile(m)
+        let active = vs_active_idx(m)
+        let context = if active is .Some(i) { m.panes[i].cwd.clone() } else { s.context.clone() }
+        cmd.args = vs_wsl_prefix(profile, if context.starts_with("/") { context.clone() } else { "" })
+        cmd.args.push("/bin/bash")
+        cmd.args.push("${app.vs_root}/shell/bridge.sh")
+        cmd.args.push(vs_pane_key(if active is .Some(i) { m.panes[i].mux_id } else { s.mux_id }))
+        cmd.args.push(call.action.clone())
+        cmd.args.push(call.value.clone())
+        cmd.args.push(call.input.clone())
+    }
+    let timeout: u64 = if call.destructive { 130_000_000_000 } else { 24_000_000_000 }
+    std.sys.timeout(mut cmd, timeout)
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    match try std.sys.spawn_io(cmd, opts) {
+        .Ok(c) => .Ok(VsJob { window: m.win_id, pane: s.mux_id, generation: s.generation, action: call.action.clone(), mutating: call.destructive, child: move c, bytes: std.bytes.Bytes.new(), deadline: now.saturating_add(timeout) }),
+        .Err(_) => .Err("Could not start the workspace service"),
+    }
+}
+
+priv fn vs_poll(mut j: VsJob, now: u64) -> Result<bool, str> {
+    if now >= j.deadline { return .Err("Workspace request timed out") }
+    let reads: u64 = 0
+    while !j.eof && reads < 12 {
+        let result = try j.child.read_stdout_within(mut j.bytes, 0u64)
+        match move result {
+            .Ok(n) => {
+                j.eof = n == 0
+                if j.bytes.len() > 2_200_000 { return .Err("Oversized workspace reply") }
+            }
+            .Err(err) => {
+                if err.kind == .TimedOut || err.kind == .WouldBlock { return .Ok(false) }
+                return .Err("Cannot read the workspace reply")
+            }
+        }
+        reads += 1
+    }
+    if !j.eof { return .Ok(false) }
+    match try j.child.try_wait() {
+        .Ok(.None) => .Ok(false),
+        .Ok(.Some(.Code { code: 0u8 })) => .Ok(true),
+        _ => .Err("Workspace request failed. Check the distribution and project directory."),
+    }
+}
+
+priv fn vs_finish_jobs(mut app: BtApp, mut jobs: Vec<VsJob>, now: u64) needs { std.sys.Process } {
+    let i = jobs.len()
+    while i > 0 {
+        i -= 1
+        let wi = bt_find_win_idx(app.wins.view_of(), jobs[i].window)
+        let current = if wi is .Some(w) {
+            if jobs[i].palette {
+                let model = app.wins[w].model
+                (model.overlay is .Palette { query, .. } && query == model.artery.query) && jobs[i].generation == model.artery.epoch && jobs[i].pane == model.artery.pane
+            } else {
+                jobs[i].generation == app.wins[w].model.studio.generation && jobs[i].pane == app.wins[w].model.studio.mux_id
+            }
+        } else { false }
+        let stale = !current && !jobs[i].mutating
+        let result: Result<bool, str> = if stale { .Err("Cancelled") } else { vs_poll(mut jobs[i], now) }
+        if result is .Ok(false) { continue }
+        let .Some(job) = jobs.try_remove(i) else { continue }
+        let VsJob { child, bytes, action, palette, .. } = move job
+        if result is .Ok(_) { let _ = try child.wait() } else { child.abort() }
+        if !current { continue }
+        let .Some(w) = wi else { continue }
+        if palette {
+            if result is .Err(reason) { app.wins[w].model.artery.message = reason.clone() }
+            else { vs_lookup_reply(mut app.wins[w].model, action, bytes.view_of()) }
+            app.wins[w].model.dirty = true
+            continue
+        }
+        if result is .Err(reason) { vs_report(mut app.wins[w].model.studio, reason) }
+        else { vs_apply_reply(mut app.wins[w].model.studio, action, bytes.view_of(), app.cfg) }
+        app.wins[w].model.studio.updated = now
+        app.wins[w].model.dirty = true
+    }
+}
+
+priv fn vs_shutdown(app: BtApp, move jobs: Vec<VsJob>) needs { std.sys.Process, std.sys.Fs, std.sys.Random } {
+    for j in move jobs {
+        let VsJob { child, mutating, .. } = move j
+        if mutating { let _ = try child.close_exit() } else { child.abort() }
+    }
+    if app.vs_relay_on { vs_relay_enable(app.cfg_store.path, false) }
+}
