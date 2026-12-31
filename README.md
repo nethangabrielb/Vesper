@@ -30,8 +30,9 @@
 
 ## Watch the Film
 
-<!-- FILM: for an inline player, replace the linked image below with the film's github.com/user-attachments URL, alone on its own line. -->
-[![Play the Vesper film: a pixel sun over the Vesper window, 47 seconds with sound](docs/screenshots/film.png)](docs/vesper-evening.mp4)
+[![Play the Vesper film: a pixel sun over the Vesper window, 47 seconds with sound](docs/screenshots/film.png)](https://nethangabrielb.github.io/Vesper/film.html)
+
+**[Play with sound (0:47)](https://nethangabrielb.github.io/Vesper/film.html)** · **[Direct MP4](https://nethangabrielb.github.io/Vesper/vesper-evening.mp4)**
 
 One evening in Vesper, 47 seconds with sound. One square of the sun is 32 KiB of memory, and the star is what is left once you minimize. Every figure in it comes from [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
