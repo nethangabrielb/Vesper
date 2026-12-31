@@ -596,6 +596,28 @@ pub fn Scene.hovered<Msg>(w: ui.Scene<Msg>) -> ui.Id {
     w.eph.hover
 }
 
+/// Returns the resolved pointer cursor for the currently hovered interactive control, or `.None`
+/// when no control is hovered. Explicit `Style.cursor` on the hovered node (or its nearest styled
+/// ancestor) wins; otherwise interactive controls default to `PointerCursor.Pointer`.
+@budget(max_heap_allocs: 0)
+pub fn Scene.hovered_cursor<Msg>(w: ui.Scene<Msg>) -> Option<ui.PointerCursor> {
+    let hid = w.eph.hover
+    if hid.is_none() { return .None }
+    let .Some(ix) = w.slab.v.decl.find(hid) else { return .None }
+    let n = w.slab.v.decl.len()
+    let cur = ix.to_u64()
+    if cur >= n { return .None }
+    while cur < n {
+        if w.slab.v.decl.style_of(cur).cursor is .Some(c) {
+            return .Some(c)
+        }
+        let p = w.slab.v.decl.parent[cur]
+        if p == ui.NO_NODE || p.to_u64() == cur { break }
+        cur = p.to_u64()
+    }
+    .Some(ui.PointerCursor.Pointer)
+}
+
 /// Returns the currently focused control `Id`, or `Id.none()` when none is focused.
 @budget(max_heap_allocs: 0)
 pub fn Scene.focused<Msg>(w: ui.Scene<Msg>) -> ui.Id {

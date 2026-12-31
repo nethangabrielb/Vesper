@@ -88,6 +88,11 @@ priv struct BtInspSnapshot {
     priv cursor_offscreen: bool,
     priv has_dirty: bool,
     priv pending_events: u64,
+    priv pointer_pos: str = "",
+    priv hit_region: str = "",
+    priv resolved_cursor: str = "",
+    priv key_focus: str = "",
+    priv pointer_owner: str = "",
 }
 
 @derive(Copy)
@@ -1044,6 +1049,70 @@ priv fn bt_insp_draw_palette(snap: BtInspSnapshot, pal: ChPalette, st: BtInspSty
     }
 }
 
+priv fn bt_insp_attach_pointer(mut snap: BtInspSnapshot, win: BtWin) {
+    let reg = bt_hit_region(win, win.pointer_x, win.pointer_y)
+    let cur = bt_desired_cursor(win)
+    let focus = bt_key_focus(win.model)
+    let owner = bt_pointer_owner(win)
+    snap.pointer_pos = if win.has_ptr {
+        "${win.pointer_x.to_i32()}, ${win.pointer_y.to_i32()} pt"
+    } else {
+        "outside"
+    }
+    snap.hit_region = match reg {
+        .Outside => "Outside",
+        .WindowOverlay => "WindowOverlay",
+        .Toast => "Toast",
+        .TopBar => "TopBar",
+        .StudioPanel => "StudioPanel",
+        .StudioDivider => "StudioDivider",
+        .StudioRail => "StudioRail",
+        .StatusBar => "StatusBar",
+        .SplitDivider { dir } => if dir == .Horizontal { "SplitDivider(EW)" } else { "SplitDivider(NS)" },
+        .PaneOverlay { .. } => "PaneOverlay",
+        .PaneScrollbar { .. } => "PaneScrollbar",
+        .PaneGrid { .. } => "PaneGrid",
+    }
+    snap.resolved_cursor = match cur {
+        .Default => "Default (Arrow)",
+        .Pointer => "Pointer (Hand)",
+        .Text => "Text (I-Beam)",
+        .ResizeEW => "ResizeEW",
+        .ResizeNS => "ResizeNS",
+    }
+    snap.key_focus = match focus {
+        .Overlay => "Overlay",
+        .StudioPrompt => "StudioPrompt",
+        .StudioFilter => "StudioFilter",
+        .Terminal => "Terminal",
+    }
+    snap.pointer_owner = match owner {
+        .Idle => "Idle",
+        .StudioResize => "StudioResize",
+        .SplitDrag => "SplitDrag",
+        .ChromePress => "ChromePress",
+        .PaneDrag { .. } => "PaneDrag",
+    }
+}
+
+priv fn bt_insp_draw_pointer(snap: BtInspSnapshot, pal: ChPalette, st: BtInspStyles, mut v: ui.View<BtMsg>) {
+    if snap.hit_region.is_empty() { return }
+    v.col("sec_pointer", ui.Box.col(6.0)) { mut v =>
+        ch_section_label(mut v, pal, "Pointer & Focus")
+        v.col("rows", ch_group_box(mut v, pal)) { mut v =>
+            bt_insp_kv_row(mut v, "pos", "Pointer", snap.pointer_pos, st.label, st.mono)
+            ch_inset_divider(mut v, "d_reg", pal)
+            bt_insp_kv_row(mut v, "region", "Hit region", snap.hit_region, st.label, st.mono)
+            ch_inset_divider(mut v, "d_cur", pal)
+            bt_insp_kv_row(mut v, "cursor", "Cursor", snap.resolved_cursor, st.label, st.mono)
+            ch_inset_divider(mut v, "d_focus", pal)
+            bt_insp_kv_row(mut v, "focus", "Key focus", snap.key_focus, st.label, st.mono)
+            ch_inset_divider(mut v, "d_own", pal)
+            bt_insp_kv_row(mut v, "owner", "Pointer owner", snap.pointer_owner, st.label, st.mono)
+        }
+    }
+}
+
 /// Renders the Terminal Inspector as a right-docked floating panel inset 12 pt from the window
 /// edges (plus `top_inset` at the top so it never covers the tab bar). Suppresses output when the
 /// available viewport is non-finite or smaller than 220 × 140 pt. The outer layer passes clicks
@@ -1110,6 +1179,7 @@ priv fn bt_draw_inspector(
                     bt_insp_draw_viewport(snap, pal, st, val_chars, full_chars, mut v)
                     bt_insp_draw_cursor(snap, pal, st, inner_w, val_chars, path_chars, mut v)
                     bt_insp_draw_protocol(snap, pal, st, inner_w, val_chars, mut v)
+                    bt_insp_draw_pointer(snap, pal, st, mut v)
                     bt_insp_draw_palette(snap, pal, st, mut v)
                 }
             }

@@ -97,3 +97,58 @@ test "Window.set_cursor fails closed when unopen, deduplicates on open headless 
         }
     }
 }
+
+priv enum CursorSceneMsg { Click, Backdrop }
+
+priv fn draw_cursor_scene(state: u64, mut v: ui.View<CursorSceneMsg>) {
+    let _ = state
+    v.col("root", ui.Box.fill()) { mut v =>
+        v.rect("backdrop", ui.Box {
+            w: .Fill, h: .Fixed { pt: 30.0 },
+            style: v.style(ui.Style.plain().with_cursor(.Default)),
+        })
+        v.on_click(.Backdrop)
+        v.button_box("btn", "Action", .Fill, .Fixed { pt: 30.0 }, ui.StyleId.none(), .Click)
+        v.row("field", ui.Box {
+            w: .Fill, h: .Fixed { pt: 30.0 },
+            style: v.style(ui.Style.plain().with_cursor(.Text)),
+        }) { mut v =>
+            v.on_click(.Click)
+            v.text("lbl", "Filter", ui.StyleId.none())
+        }
+        v.rect("plain", ui.Box { w: .Fill, h: .Fill })
+    }
+}
+
+priv fn on_cursor_scene(mut state: u64, move msg: CursorSceneMsg, move cmds: ui.Cmds<CursorSceneMsg>) -> ui.Cmds<CursorSceneMsg> {
+    let _ = msg
+    state += 1u64
+    cmds
+}
+
+test "Style.cursor and Scene.hovered_cursor resolve backdrop Default, button Pointer, field Text, and plain None" {
+    let st: u64 = 0u64
+    let w = ui.Scene.open<CursorSceneMsg>(16, 200.0, 140.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(st, mut sh, ui.OutlineText {}, draw_cursor_scene)
+
+    // Before hover -> None.
+    assert w.hovered_cursor() is .None
+
+    // Hover backdrop (explicit Style.cursor = Default overrides click control default).
+    w.input_with(mut st, ui.Input.Move { x: 40.0, y: 15.0 }, draw_cursor_scene, on_cursor_scene)
+    assert w.hovered_cursor() == .Some(.Default)
+
+    // Hover button (no explicit Style.cursor -> interactive default Pointer).
+    w.input_with(mut st, ui.Input.Move { x: 40.0, y: 45.0 }, draw_cursor_scene, on_cursor_scene)
+    assert w.hovered_cursor() == .Some(.Pointer)
+
+    // Hover field (explicit Style.cursor = Text).
+    w.input_with(mut st, ui.Input.Move { x: 40.0, y: 75.0 }, draw_cursor_scene, on_cursor_scene)
+    assert w.hovered_cursor() == .Some(.Text)
+
+    // Hover non-interactive plain area -> None.
+    w.input_with(mut st, ui.Input.Move { x: 40.0, y: 120.0 }, draw_cursor_scene, on_cursor_scene)
+    assert w.hovered_cursor() is .None
+}

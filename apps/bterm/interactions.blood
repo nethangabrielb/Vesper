@@ -258,6 +258,22 @@ priv fn vs_keyboard(mut app: BtApp, id: u64, ev: ui.engine.HostEvent, ime: str, 
         return true
     }
     if mods.ctrl || mods.super_key || mods.alt {
+        if mods.ctrl && !mods.alt && !mods.super_key && !app.wins[w].model.studio.confirming {
+            if ev.a == ui.engine.HOST_KEY_BACKSPACE {
+                let next = bt_pop_word_utf8(app.wins[w].model.studio.filter)
+                app.wins[w].model.studio.filter = move next
+                if !vs_is_prompt(app.wins[w].model.studio) { vs_refilter(mut app.wins[w].model.studio) }
+                app.wins[w].model.dirty = true
+                return true
+            }
+            let norm = km_normalize_host_key(ev.a, mods)
+            if norm == .Some(117i32) {
+                app.wins[w].model.studio.filter = ""
+                if !vs_is_prompt(app.wins[w].model.studio) { vs_refilter(mut app.wins[w].model.studio) }
+                app.wins[w].model.dirty = true
+                return true
+            }
+        }
         if mods.ctrl && km_normalize_host_key(ev.a, mods) == .Some(118i32) {
             if app.wins[w].sh.clipboard_read() is .Some(text) { vs_input_text(mut app.wins[w], text) }
             return true

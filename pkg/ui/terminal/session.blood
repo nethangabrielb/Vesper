@@ -4048,6 +4048,76 @@ pub fn PaneState.cancel_pointer(mut state: PaneState) {
     state.last_edge_scroll_ns = .None
 }
 
+/// Clears transient pointer hover state (hovered link, overlay button hover, and hovered
+/// scrollbar) when the pointer leaves this pane for chrome, another pane, or outside the window.
+/// Marks `state.dirty` only when visible hover state actually changed.
+pub fn PaneState.clear_hover(mut state: PaneState, now_ns: u64) {
+    let changed: bool = false
+    if state.hover is .Some(_) {
+        state.hover = .None
+        changed = true
+    }
+    if state.overlay_hover is .Some(_) {
+        state.overlay_hover = .None
+        changed = true
+    }
+    if state.scrollbar is .Hovered {
+        state.scrollbar = fade_or_hide_scrollbar(state, now_ns)
+        changed = true
+    }
+    if changed {
+        state.dirty = true
+    }
+}
+
+/// Returns `true` when the pointer is currently over an interactive pane-level overlay
+/// (`SafePaste` modal or a hovered `Find` bar region).
+pub fn PaneState.pointer_in_overlay(state: PaneState) -> bool {
+    (state.overlay is Overlay.SafePaste(_))
+        || ((state.overlay is Overlay.Find(_)) && (state.overlay_hover is .Some(_)))
+}
+
+/// Returns `true` when the pointer is hovering or dragging this pane's overlay scrollbar.
+pub fn PaneState.pointer_in_scrollbar(state: PaneState) -> bool {
+    (state.scrollbar is .Hovered) || (state.drag is .Scrollbar)
+}
+
+/// Resolves the pointer cursor shape inside this terminal pane, accounting for pane-level
+/// overlays (`SafePaste` / `Find`), scrollbar hover/drag, hovered links, `OSC 22` overrides,
+/// and active VT mouse tracking (which switches from I-beam to arrow unless `Shift` is held).
+pub fn PaneState.pointer_cursor(
+    state: PaneState,
+    shift_held: bool,
+    osc_cursor: Option<ui.PointerCursor>,
+) -> ui.PointerCursor {
+    if state.overlay is Overlay.SafePaste(_) {
+        return match state.overlay_hover {
+            .Some(.PasteCancel) | .Some(.PasteConfirm) => ui.PointerCursor.Pointer,
+            _ => ui.PointerCursor.Default,
+        }
+    }
+    if (state.overlay is Overlay.Find(_)) && (state.overlay_hover is .Some(oh)) {
+        return match oh {
+            .FindCase | .FindPrev | .FindNext | .FindClose => ui.PointerCursor.Pointer,
+            .FindBody => ui.PointerCursor.Text,
+            _ => ui.PointerCursor.Default,
+        }
+    }
+    if (state.scrollbar is .Hovered) || (state.drag is .Scrollbar) {
+        return ui.PointerCursor.Default
+    }
+    if state.hover is .Some(_) {
+        return ui.PointerCursor.Pointer
+    }
+    if osc_cursor is .Some(c) {
+        return c
+    }
+    if !(state.term.modes().mouse_tracking is vt.MouseTracking.None) && !shift_held {
+        return ui.PointerCursor.Default
+    }
+    ui.PointerCursor.Text
+}
+
 /// Replaces the active find query (opening the find bar if closed) and scrolls to the first match.
 /// While DEC 2026 synchronized output is holding the snapshot, the search and scroll are deferred
 /// until the snapshot publishes so live unpublished text is neither matched nor scrolled to.

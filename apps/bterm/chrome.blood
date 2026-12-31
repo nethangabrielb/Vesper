@@ -183,6 +183,7 @@ priv enum BtMsg {
     OpenSettings,
     OpenPalette,
     CloseOverlay,
+    DismissToast,
     SettingsTab(BtSettingsTab),
     PickTheme(u64),
     StepFontSize(i32),
@@ -961,7 +962,10 @@ priv fn ch_scrim_box(mut v: ui.View<BtMsg>, pal: ChPalette, strength: FillStep) 
 }
 
 priv fn ch_backdrop(mut v: ui.View<BtMsg>, msg: BtMsg) {
-    v.rect("backdrop", ui.Box.fill())
+    v.rect("backdrop", ui.Box {
+        w: .Fill, h: .Fill,
+        style: v.style(ui.Style { cursor: .Some(.Default) }),
+    })
     v.on_click(msg)
     v.decorative()
 }
@@ -1705,6 +1709,7 @@ priv fn ch_draw_toast_pill(
         w: .Hug, max_w: width, min_h: 32.0, gap: 7.0, align: .Center,
         pad: ui.Insets.xy(12.0, 6.0), style: v.style(chip_style(pal)),
     }) { mut v =>
+        v.on_click(.DismissToast)
         ch_symbol(mut v, symbol, 14.0, 12.5, ink)
         v.text("msg", text, v.style(ui.Style {
             color: .Some(ch_ink(pal)), font: ui.Font.sized(12.0, ui.FACE_MEDIUM),

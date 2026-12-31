@@ -61,6 +61,7 @@ priv struct VsStudio {
     save_at: u64 = 0,
     last_save: u64 = 0,
     saved_signature: str = "",
+    custom_panel_w: f32 = 0.0,
 }
 
 priv fn vs_new_studio(cfg: BtConfig, quick: bool, demo: bool) -> VsStudio {
@@ -149,12 +150,28 @@ priv fn vs_footer_h(m: BtWinModel) -> f32 {
     if m.is_quick || m.studio.mode == "void" || m.win_h < 190.0 { 0.0 } else { 31.0 }
 }
 
+priv fn vs_clamp_panel_width(m: BtWinModel, desired: f32) -> f32 {
+    if m.win_w < 520.0 { return std.f32.max(1.0, m.win_w - 2.0) }
+    let max_w = std.f32.max(220.0, std.f32.min(720.0, m.win_w - 252.0))
+    ch_clamp_f32(desired, 220.0, max_w)
+}
+
 priv fn vs_panel_width(m: BtWinModel) -> f32 {
     if !m.studio.panel || m.studio.mode != "studio" || m.win_w < 160.0 || m.win_h < 170.0 { return 0.0 }
+    if m.win_w < 520.0 { return std.f32.max(1.0, m.win_w - 2.0) }
+    if m.studio.custom_panel_w > 0.0 && std.f32.is_finite(m.studio.custom_panel_w) {
+        return vs_clamp_panel_width(m, m.studio.custom_panel_w)
+    }
     let wide = m.studio.image.width > 0 || m.studio.confirming || m.studio.last.action.starts_with("file.preview") || m.studio.tool is .Git | .Echo | .Pulse | .Windows
     let desired = if wide { ch_clamp_f32(m.win_w * 0.43, 350.0, 700.0) } else { ch_clamp_f32(m.win_w * 0.24, 254.0, 344.0) }
-    if m.win_w < 520.0 { return std.f32.max(1.0, m.win_w - 2.0) }
     std.f32.min(desired, m.win_w - 252.0)
+}
+
+priv fn vs_panel_divider_hit(m: BtWinModel, x: f32, y: f32) -> bool {
+    if m.win_w < 520.0 { return false }
+    let pw = vs_panel_width(m)
+    if pw <= 0.0 { return false }
+    y >= bt_chrome_bar_height(m) && y < m.win_h - vs_footer_h(m) && x >= pw - 3.0 && x <= pw + 3.0
 }
 
 priv fn vs_rail_width(m: BtWinModel) -> f32 {

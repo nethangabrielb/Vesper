@@ -369,6 +369,8 @@ pub struct Style {
     glass_rim: Option<ui.GlassRim> = Option.None
     /// Optional 2-stop linear gradient surface (`ui.QUAD_GRADIENT`).
     gradient: Option<ui.Gradient> = Option.None
+    /// Optional pointer cursor override when this node (or a descendant control) is hovered (`Scene.hovered_cursor`).
+    cursor: Option<ui.PointerCursor> = Option.None
 }
 
 @budget(max_heap_allocs: 0)
@@ -454,6 +456,11 @@ pub fn Style.with_focus_for(s: ui.Style, focus_for: ui.Id) -> ui.Style {
 @budget(max_heap_allocs: 0)
 pub fn Style.with_transition(s: ui.Style, transition: ui.Transition) -> ui.Style {
     ui.Style { transition, ..s }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Style.with_cursor(s: ui.Style, cursor: ui.PointerCursor) -> ui.Style {
+    ui.Style { cursor: .Some(cursor), ..s }
 }
 
 /// Opaque 4-byte handle to a deduplicated `ui.Style` in the current frame's `Decl.styles` palette.

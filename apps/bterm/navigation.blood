@@ -105,6 +105,22 @@ priv fn vs_step(mut app: BtApp, id: u64, by: i32) {
     app.wins[w].model.dirty = true
 }
 
+/// Passively scrolls the visible Studio panel viewport with the mouse wheel without stealing
+/// keyboard focus (`studio.editing`) from the active terminal pane.
+priv fn vs_scroll_panel(mut app: BtApp, id: u64, by: i32) {
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), id) else { return }
+    let total = app.wins[w].model.studio.matches.len()
+    if total == 0u64 { return }
+    let room = vs_visible(app.wins[w].model)
+    let max_first = if total > room { total - room } else { 0u64 }
+    let next_i = app.wins[w].model.studio.first.to_i64() + by.to_i64()
+    let next_first: u64 = if next_i < 0i64 { 0u64 } else if next_i.to_u64() > max_first { max_first } else { next_i.to_u64() }
+    if next_first != app.wins[w].model.studio.first {
+        app.wins[w].model.studio.first = next_first
+        app.wins[w].model.dirty = true
+    }
+}
+
 priv fn vs_filter_focus(mut app: BtApp, id: u64) {
     if bt_find_win_idx(app.wins.view_of(), id) is .Some(w) {
         app.wins[w].model.studio.editing = true

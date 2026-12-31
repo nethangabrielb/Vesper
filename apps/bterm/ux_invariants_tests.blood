@@ -1,0 +1,267 @@
+/// Spatial hit-matrix, pointer cursor, hover lifecycle, focus isolation, and UX invariant tests.
+/// These tests sample every visible region of Vesper (Studio panel, divider, right rail, bottom
+/// status bar, top tab bar, terminal grid, split dividers, overlays, scrollbars, mouse-tracking
+/// TUIs, exited banners, toasts, pre-pointer startup, and WM_MOUSELEAVE) so I-beam leaks and
+/// focus/hover regressions fail CI immediately.
+namespace bterm
+
+priv fn uxt_move(mut app: BtApp, mux: view BtMux, x_pt: f32, y_pt: f32, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let ev = dmtm_host_event(ui.engine.EV_MOVE, 0u32, (x_pt * 16.0).to_i32(), (y_pt * 16.0).to_i32())
+    let _ = bt_handle_host_event(mut app, 1u64, ev, "", mux, now_ns)
+}
+
+priv fn uxt_layout_scene(mut win: BtWin) {
+    let _ = win.scene.step_with(win.model, mut win.sh, ui.OutlineText {}, bt_draw_window)
+}
+
+test "UX invariant: Studio spatial hit-matrix never leaks I-beam cursor over non-terminal chrome" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+
+        // Configure a full 1280x760 Studio window with left panel, right rail, bottom status bar,
+        // and top bar visible simultaneously (sending EV_RESIZE so the retained scene resizes too).
+        app.wins[0u64].model.caption_right_inset = 138.0
+        app.wins[0u64].model.studio.mode = "studio"
+        app.wins[0u64].model.studio.panel = true
+        app.wins[0u64].model.studio.tool = .Agents
+        app.wins[0u64].model.studio.rows = vs_agent_choices(app.cfg)
+        vs_refilter(mut app.wins[0u64].model.studio)
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_RESIZE, 0u32, 1280i32 * 16i32, 760i32 * 16i32), "", mux, 100u64)
+        let init_actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+        app.wins[0u64].model.panes[0u64].state.feed("\x1b[?1000l\x1b[?1002l\x1b[?1003l", 101u64, mut init_actions)
+        app.wins[0u64].model.panes[1u64].state.feed("\x1b[?1000l\x1b[?1002l\x1b[?1003l", 102u64, mut init_actions)
+        uxt_layout_scene(mut app.wins[0u64])
+
+        // 1. Pre-pointer startup (!has_ptr) must fail closed to .Default (NEVER .Text).
+        app.wins[0u64].has_ptr = false
+        assert bt_hit_region(app.wins[0u64], 0.0, 0.0) == .Outside
+        assert bt_desired_cursor(app.wins[0u64]) == .Default
+
+        // 2. Top chrome bar -> .TopBar, never .Text.
+        let bar_h = bt_chrome_bar_height(app.wins[0u64].model)
+        assert bar_h > 0.0
+        uxt_move(mut app, mux, 400.0, bar_h * 0.5, 200u64)
+        assert bt_hit_region(app.wins[0u64], 400.0, bar_h * 0.5) == .TopBar
+        assert bt_desired_cursor(app.wins[0u64]) != .Text
+
+        // 3. Left Studio panel (panel header & non-filter body) -> .StudioPanel, never .Text.
+        let panel_w = vs_panel_width(app.wins[0u64].model)
+        assert panel_w > 200.0
+        uxt_move(mut app, mux, 30.0, bar_h + 18.0, 300u64)
+        assert bt_hit_region(app.wins[0u64], 30.0, bar_h + 18.0) == .StudioPanel
+        assert bt_desired_cursor(app.wins[0u64]) == .Default
+
+        // 4. Studio filter input explicitly declares .Text; clickable agent row declares .Pointer.
+        let panel_root = ui.key("bt_root").child("bt_main").child("vs_body").child("vs_panel")
+        if app.wins[0u64].scene.rect_of(panel_root.child("filter")) is .Some(fr) {
+            uxt_move(mut app, mux, fr.x + fr.w * 0.5, fr.y + fr.h * 0.5, 310u64)
+            assert bt_desired_cursor(app.wins[0u64]) == .Text
+        }
+        if app.wins[0u64].scene.rect_of(panel_root.child("items").index(0u64)) is .Some(rr) {
+            uxt_move(mut app, mux, rr.x + rr.w * 0.5, rr.y + rr.h * 0.5, 320u64)
+            assert bt_desired_cursor(app.wins[0u64]) == .Pointer
+        }
+
+        // 5. Studio panel right edge divider -> .StudioDivider & .ResizeEW.
+        uxt_move(mut app, mux, panel_w, 300.0, 350u64)
+        assert bt_hit_region(app.wins[0u64], panel_w, 300.0) == .StudioDivider
+        assert bt_desired_cursor(app.wins[0u64]) == .ResizeEW
+
+        // 6. Right Sessions rail -> .StudioRail, never .Text.
+        let rail_w = vs_rail_width(app.wins[0u64].model)
+        assert rail_w > 0.0
+        let rail_x = app.wins[0u64].model.win_w - rail_w * 0.5
+        uxt_move(mut app, mux, rail_x, 300.0, 400u64)
+        assert bt_hit_region(app.wins[0u64], rail_x, 300.0) == .StudioRail
+        assert bt_desired_cursor(app.wins[0u64]) != .Text
+
+        // 7. Bottom status bar -> .StatusBar, button -> .Pointer, gap -> .Default (never .Text).
+        let footer_h = vs_footer_h(app.wins[0u64].model)
+        assert footer_h > 0.0
+        let foot_y = app.wins[0u64].model.win_h - footer_h * 0.5
+        uxt_move(mut app, mux, 24.0, foot_y, 500u64)
+        assert bt_hit_region(app.wins[0u64], 24.0, foot_y) == .StatusBar
+        assert bt_desired_cursor(app.wins[0u64]) == .Pointer
+        uxt_move(mut app, mux, app.wins[0u64].model.win_w * 0.5, foot_y, 510u64)
+        assert bt_hit_region(app.wins[0u64], app.wins[0u64].model.win_w * 0.5, foot_y) == .StatusBar
+        assert bt_desired_cursor(app.wins[0u64]) == .Default
+
+        // 8. Split divider center -> .SplitDivider & .ResizeEW; pane interiors -> .PaneGrid & .Text.
+        let bounds = bt_ws_bounds(app.wins[0u64].model)
+        let div_x = bounds.x + bounds.w * 0.5
+        let gy = bounds.y + bounds.h * 0.5
+        uxt_move(mut app, mux, div_x, gy, 590u64)
+        assert bt_hit_region(app.wins[0u64], div_x, gy) is .SplitDivider { .. }
+        assert bt_desired_cursor(app.wins[0u64]) == .ResizeEW
+        let gx0 = bounds.x + bounds.w * 0.25
+        uxt_move(mut app, mux, gx0, gy, 600u64)
+        assert bt_hit_region(app.wins[0u64], gx0, gy) is .PaneGrid { .. }
+        assert bt_desired_cursor(app.wins[0u64]) == .Text
+        let gx1 = bounds.x + bounds.w * 0.75
+        uxt_move(mut app, mux, gx1, gy, 610u64)
+        assert bt_hit_region(app.wins[0u64], gx1, gy) is .PaneGrid { .. }
+        assert bt_desired_cursor(app.wins[0u64]) == .Text
+
+        // 9. WM_MOUSELEAVE sentinel (-1, -1) clears has_ptr and resets cursor to .Default, even in Zen mode.
+        app.wins[0u64].model.studio.mode = "void"
+        app.wins[0u64].model.caption_right_inset = 0.0
+        uxt_move(mut app, mux, -1.0, -1.0, 700u64)
+        assert !app.wins[0u64].has_ptr
+        assert bt_hit_region(app.wins[0u64], -1.0, -1.0) == .Outside
+        assert bt_desired_cursor(app.wins[0u64]) == .Default
+    }
+    }
+}
+
+test "UX invariant: Pane mouse tracking, exited banner, Find/SafePaste overlays, and hover exit" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_RESIZE, 0u32, 1000i32 * 16i32, 640i32 * 16i32), "", mux, 100u64)
+        app.wins[0u64].model.studio.mode = "studio"
+        app.wins[0u64].model.studio.panel = true
+        bt_sync_window_layout(mut app, 1u64, mux, 101u64, false)
+        let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+        app.wins[0u64].model.panes[0u64].state.feed("\x1b[?1000l\x1b[?1002l\x1b[?1003l", 102u64, mut actions)
+
+        let bounds = bt_ws_bounds(app.wins[0u64].model)
+        let gx = bounds.x + 80.0
+        let gy = bounds.y + 80.0
+        uxt_move(mut app, mux, gx, gy, 110u64)
+        assert bt_desired_cursor(app.wins[0u64]) == .Text
+
+        // VT mouse tracking enabled -> switches from I-beam to arrow unless Shift is held.
+        app.wins[0u64].model.panes[0u64].state.feed("\x1b[?1000h", 120u64, mut actions)
+        assert bt_desired_cursor(app.wins[0u64]) == .Default
+        // HostEvent.mods bit layout: CMD=1, SHIFT=2, ALT=4, CTRL=8.
+        app.wins[0u64].tracker.tracked_mods = 2u32
+        assert bt_desired_cursor(app.wins[0u64]) == .Text
+        app.wins[0u64].tracker.tracked_mods = 0u32
+        app.wins[0u64].model.panes[0u64].state.feed("\x1b[?1000l", 130u64, mut actions)
+        assert bt_desired_cursor(app.wins[0u64]) == .Text
+
+        // Exited pane banner -> .Default instead of .Text.
+        app.wins[0u64].model.panes[0u64].exited_banner = true
+        assert bt_desired_cursor(app.wins[0u64]) == .Default
+        app.wins[0u64].model.panes[0u64].exited_banner = false
+
+        // SafePaste pane overlay -> .Default over overlay body (never .Text).
+        assert open_safe_paste(mut app.wins[0u64].model.panes[0u64].state, "echo 1\necho 2")
+        assert bt_hit_region(app.wins[0u64], gx, gy) is .PaneOverlay { .. }
+        assert bt_desired_cursor(app.wins[0u64]) == .Default
+        assert press_escape(mut app.wins[0u64].model.panes[0u64].state)
+
+        // Link hover inside Pane 0 clears automatically when moving into the Studio sidebar.
+        app.wins[0u64].model.panes[0u64].state.hover = .Some(ui.terminal.HoverLink {
+            row: 0u64,
+            start_col: 0u64,
+            end_col: 10u64,
+            target: ui.terminal.LinkTarget.Url("https://blood.so"),
+        })
+        app.wins[0u64].hovered_pane = .Some(app.wins[0u64].model.panes[0u64].id)
+        assert bt_desired_cursor(app.wins[0u64]) == .Pointer
+        uxt_move(mut app, mux, 24.0, 200.0, 200u64)
+        assert app.wins[0u64].model.panes[0u64].state.hover is .None
+        assert app.wins[0u64].hovered_pane is .None
+        assert bt_desired_cursor(app.wins[0u64]) != .Text
+    }
+    }
+}
+
+test "UX invariant: Studio wheel scroll preserves terminal focus, palette wheel scrolls, and word delete works" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+
+        app.wins[0u64].model.win_w = 1000.0
+        app.wins[0u64].model.win_h = 520.0
+        app.wins[0u64].model.studio.mode = "studio"
+        app.wins[0u64].model.studio.panel = true
+        app.wins[0u64].model.studio.editing = false
+        let rows: Vec<VsRow> = []
+        let i: u64 = 0u64
+        while i < 40u64 {
+            vs_put(mut rows, "Item ${i}", "Detail", "host.sessions", "${i}")
+            i += 1u64
+        }
+        vs_load_rows(mut app.wins[0u64].model.studio, move rows)
+
+        // 1. Wheel scrolling over the Studio sidebar scrolls `first` WITHOUT flipping `editing = true`.
+        uxt_move(mut app, mux, 60.0, 200.0, 100u64)
+        assert bt_key_focus(app.wins[0u64].model) == .Terminal
+        let wheel_down = dmtm_host_event(ui.engine.EV_SCROLL, 0u32, 0i32, -120i32)
+        assert bt_handle_host_event(mut app, 1u64, wheel_down, "", mux, 110u64)
+        assert app.wins[0u64].model.studio.first > 0u64
+        assert !app.wins[0u64].model.studio.editing
+        assert bt_key_focus(app.wins[0u64].model) == .Terminal
+
+        // 2. Draggable Studio panel divider persists custom width across tool changes.
+        let pw0: f32 = vs_panel_width(app.wins[0u64].model)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, (pw0 * 16.0).to_i32(), 200i32 * 16i32), "", mux, 120u64)
+        assert app.wins[0u64].dragging_panel
+        assert bt_pointer_owner(app.wins[0u64]) == .StudioResize
+        assert bt_desired_cursor(app.wins[0u64]) == .ResizeEW
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_MOVE, 0u32, 420i32 * 16i32, 200i32 * 16i32), "", mux, 130u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, 420i32 * 16i32, 200i32 * 16i32), "", mux, 140u64)
+        assert !app.wins[0u64].dragging_panel
+        assert vs_panel_width(app.wins[0u64].model) == 420.0
+        app.wins[0u64].model.studio.tool = .Git
+        assert vs_panel_width(app.wins[0u64].model) == 420.0
+
+        // 3. Command Palette wheel scroll moves selection and Ctrl+Backspace / Ctrl+U edit query cleanly.
+        bt_open_palette(mut app.wins[0u64], app.keymap)
+        assert app.wins[0u64].model.overlay is BtOverlay.Palette { .. }
+        assert bt_key_focus(app.wins[0u64].model) == .Overlay
+        bt_handle_overlay_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_SCROLL, 0u32, 0i32, -120i32), "", mux, 150u64)
+        match app.wins[0u64].model.overlay {
+            .Palette { selected, .. } => assert selected == 1u64,
+            _ => assert false,
+        }
+        bt_palette_append(mut app.wins[0u64], "split right pane")
+        // HostEvent.mods CTRL bit = 8u32.
+        bt_handle_overlay_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 8u32, ui.engine.HOST_KEY_BACKSPACE, 0i32), "", mux, 160u64)
+        match app.wins[0u64].model.overlay {
+            .Palette { query, .. } => assert query == "split right ",
+            _ => assert false,
+        }
+        bt_handle_overlay_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 8u32, 117i32, 0i32), "", mux, 170u64)
+        match app.wins[0u64].model.overlay {
+            .Palette { query, .. } => assert query == "",
+            _ => assert false,
+        }
+
+        // 4. Word-delete helper handles spaces, slashes, and UTF-8 boundaries cleanly.
+        assert bt_pop_word_utf8("src/apps/bterm") == "src/apps/"
+        assert bt_pop_word_utf8("src/apps/") == "src/apps"
+        assert bt_pop_word_utf8("hello   ") == ""
+        assert bt_pop_word_utf8("one two") == "one "
+
+        // 5. Inspector pointer HUD populates live coordinates, hit region, cursor, and focus owner.
+        let snap = bt_inspect_capture(
+            app.wins[0u64].model.panes[0u64].state.term,
+            app.wins[0u64].model.theme,
+            "Crimson",
+            "bash",
+            1u64,
+            1u64,
+            1u64,
+            false,
+        )
+        bt_insp_attach_pointer(mut snap, app.wins[0u64])
+        assert snap.hit_region == "WindowOverlay"
+        assert snap.key_focus == "Overlay"
+        assert snap.pointer_owner == "Idle"
+    }
+    }
+}
