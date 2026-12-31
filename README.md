@@ -30,7 +30,7 @@
 
 ## Watch the Film
 
-[![Play the Vesper film: a pixel sun over the Vesper window, 47 seconds with sound](docs/screenshots/film.png)](https://nethangabrielb.github.io/Vesper/film.html)
+[![Play the Vesper film: the Vesper window with split panes and the agents panel, 47 seconds with sound](docs/screenshots/film.png)](https://nethangabrielb.github.io/Vesper/film.html)
 
 **[Play with sound (0:47)](https://nethangabrielb.github.io/Vesper/film.html)** · **[Direct MP4](https://nethangabrielb.github.io/Vesper/vesper-evening.mp4)**
 
