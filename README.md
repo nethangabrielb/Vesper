@@ -4,6 +4,8 @@
 
 **Ultra-fast, lightweight native Windows 11 & WSL2 terminal workspace written in [Blood](https://github.com/anomalyco/blood).**
 
+**[Landing Page](https://nethangabrielb.github.io/Vesper/)** · **[v0.2.0 Release](https://github.com/nethangabrielb/Vesper/releases/tag/v0.2.0)** · **[Benchmarks](docs/BENCHMARKS.md)**
+
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64%20%2B%20WSL2-0078D6?style=flat-square)](#installation)
 [![Blood Toolchain](https://img.shields.io/badge/Blood-0.0.27%20(pre--1.0)-B91C1C?style=flat-square)](#toolchain-compatibility-notice)
 [![Runtime Size](https://img.shields.io/badge/runtime-11.4%20MiB%20%7C%205.6%20MiB%20ZIP-16A34A?style=flat-square)](#measured-benchmarks--competitor-comparison)
